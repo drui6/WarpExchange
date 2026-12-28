@@ -64,6 +64,8 @@ public class ApiController {
     private final MarketWebSocketHandler marketHandler;
     /** 事件存储：定序后、处理前把事件落库，作为重启重放的账本源头。 */
     private final EventStore eventStore;
+    /** 事件生产者：事件落库后同步发往 Kafka，供下游消费。 */
+    private final EventProducer eventProducer;
 
     /**
      * 创建接口控制器。
@@ -74,18 +76,21 @@ public class ApiController {
      * @param quotationService 行情服务
      * @param marketHandler    行情推送处理器
      * @param eventStore       事件存储
+     * @param eventProducer    事件生产者
      */
     public ApiController(UserService userService, Sequencer sequencer,
                          TradingEngine tradingEngine,
                          QuotationService quotationService,
                          MarketWebSocketHandler marketHandler,
-                         EventStore eventStore) {
+                         EventStore eventStore,
+                         EventProducer eventProducer) {
         this.userService = userService;
         this.sequencer = sequencer;
         this.tradingEngine = tradingEngine;
         this.quotationService = quotationService;
         this.marketHandler = marketHandler;
         this.eventStore = eventStore;
+        this.eventProducer = eventProducer;
     }
 
     // ---------- 请求与响应 DTO ----------
@@ -257,6 +262,8 @@ public class ApiController {
                 userId, request.assetType(), request.amount());
         // 先落库再处理：事件表是账本源头，重启后靠它重放恢复
         eventStore.save(event);
+        // 同步发 Kafka，确认后才继续处理，避免下游缺号
+        eventProducer.send(event);
         tradingEngine.processEvent(event);
         return assets(authorization);
     }
@@ -284,6 +291,8 @@ public class ApiController {
                 userId, request.direction(), request.price(), request.quantity());
         // 先落库再处理：事件表是账本源头，重启后靠它重放恢复
         eventStore.save(event);
+        // 同步发 Kafka，确认后才继续处理，避免下游缺号
+        eventProducer.send(event);
         TradingEngine.ProcessResult result = tradingEngine.processEvent(event);
         // 成交喂行情系统攒 K 线，时间用事件时间保证重放一致
         for (MatchResult match : result.matches()) {
@@ -319,6 +328,8 @@ public class ApiController {
         SequencedEvent event = sequencer.sequenceCancelOrder(userId, orderId);
         // 先落库再处理：事件表是账本源头，重启后靠它重放恢复
         eventStore.save(event);
+        // 同步发 Kafka，确认后才继续处理，避免下游缺号
+        eventProducer.send(event);
         tradingEngine.processEvent(event);
         boolean cancelled = target != null && target.getStatus() == OrderStatus.CANCELLED;
         // 撤单会改变盘口，处理完立刻推给所有在线页面

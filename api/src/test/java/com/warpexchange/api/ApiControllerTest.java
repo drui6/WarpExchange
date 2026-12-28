@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 // HTTP 媒体类型与 MockMvc 测试工具
 import org.springframework.http.MediaType;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -25,7 +26,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 // Mockito：模拟 WebSocket 会话并验证发送次数
 import org.mockito.ArgumentCaptor;
+import java.util.concurrent.CompletableFuture;
+
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -56,6 +61,10 @@ class ApiControllerTest {
     private MarketWebSocketHandler marketHandler;
     /** 事件存储，每个测试重新创建，与用户服务共用同一个内存库。 */
     private EventStore eventStore;
+    /** Kafka 模板替身：测试不连接真实 Kafka，但走完整 EventProducer 序列化流程。 */
+    private KafkaTemplate<String, String> kafkaTemplate;
+    /** 事件生产者，每个测试重新创建。 */
+    private EventProducer eventProducer;
     /** 模拟的浏览器 WebSocket 会话，用来验证推送是否触发。 */
     private WebSocketSession marketSession;
     /** 模拟 HTTP 请求的 MockMvc。 */
@@ -71,6 +80,12 @@ class ApiControllerTest {
         var jdbcTemplate = TestDatabase.newJdbcTemplate();
         userService = new UserService(jdbcTemplate);
         eventStore = new EventStore(jdbcTemplate);
+        @SuppressWarnings("unchecked")
+        KafkaTemplate<String, String> template = mock(KafkaTemplate.class);
+        kafkaTemplate = template;
+        when(kafkaTemplate.send(anyString(), anyString(), anyString()))
+                .thenReturn(CompletableFuture.completedFuture(null));
+        eventProducer = new EventProducer(kafkaTemplate);
         sequencer = new Sequencer();
         engine = new TradingEngine();
         quotationService = new QuotationService();
@@ -81,7 +96,7 @@ class ApiControllerTest {
         marketHandler.afterConnectionEstablished(marketSession);
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new ApiController(userService, sequencer, engine,
-                        quotationService, marketHandler, eventStore))
+                        quotationService, marketHandler, eventStore, eventProducer))
                 .build();
         userService.register("alice@example.com", "secret123");
         userService.register("bob@example.com", "secret123");
@@ -463,6 +478,12 @@ class ApiControllerTest {
         assertEquals("CANCEL_ORDER", events.get(2).type().name());
         assertEquals(3, eventStore.maxSequenceId());
         assertEquals(events.get(1).sequenceId(), events.get(1).orderId());
+        // 三条事件也都同步发到了 Kafka，key 为递增的 sequenceId
+        verify(kafkaTemplate, times(3))
+                .send(eq(EventProducer.TOPIC), anyString(), anyString());
+        verify(kafkaTemplate).send(eq(EventProducer.TOPIC), eq("1"), anyString());
+        verify(kafkaTemplate).send(eq(EventProducer.TOPIC), eq("2"), anyString());
+        verify(kafkaTemplate).send(eq(EventProducer.TOPIC), eq("3"), anyString());
     }
 
     /** DECIMAL(36,18) 带来的 18 位尾零在 HTTP 与 WebSocket 输出中都不出现，且不变成科学计数法。 */

@@ -43,17 +43,20 @@ class ApiApplicationTest {
         QuotationService quotationService = context.getBean(QuotationService.class);
         UserService userService = context.getBean(UserService.class);
         EventStore eventStore = context.getBean(EventStore.class);
+        EventProducer eventProducer = context.getBean(EventProducer.class);
 
         assertNotNull(sequencer);
         assertNotNull(engine);
         assertNotNull(quotationService);
         assertNotNull(userService);
         assertNotNull(eventStore);
+        assertNotNull(eventProducer);
         assertSame(sequencer, context.getBean(Sequencer.class));
         assertSame(engine, context.getBean(TradingEngine.class));
         assertSame(quotationService, context.getBean(QuotationService.class));
         assertSame(userService, context.getBean(UserService.class));
         assertSame(eventStore, context.getBean(EventStore.class));
+        assertSame(eventProducer, context.getBean(EventProducer.class));
     }
 
     /** application.yml 中的应用名和端口配置正确。 */

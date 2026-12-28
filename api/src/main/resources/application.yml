@@ -11,6 +11,14 @@ spring:
   sql:
     init:
       mode: always
+  # Kafka 事件生产者：acks=all 等 Kafka 确认落盘才算发送成功
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      acks: all
+      retries: 3
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
 
 server:
   port: 8081
