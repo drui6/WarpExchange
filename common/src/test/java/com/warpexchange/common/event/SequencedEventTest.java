@@ -1,11 +1,15 @@
 package com.warpexchange.common.event;
 
+// 公共模型：资产类型、买卖方向
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
+// 金额类型
 import java.math.BigDecimal;
 
+// 断言：相等 / 为空
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -14,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
  */
 class SequencedEventTest {
 
+    /** 事件类型枚举恰好包含三种能改变引擎状态的操作。 */
     @Test
     void eventTypeShouldContainExactlyThreeStateChangingOperations() {
         EventType[] values = EventType.values();
@@ -23,6 +28,7 @@ class SequencedEventTest {
         assertEquals(EventType.CANCEL_ORDER, EventType.valueOf("CANCEL_ORDER"));
     }
 
+    /** 充值工厂：只填 userId、assetType、amount，orderId 为 0，其余业务字段为 null。 */
     @Test
     void depositFactoryShouldFillOnlyDepositFields() {
         SequencedEvent event = SequencedEvent.deposit(5, 4, 1700000000000L,
@@ -41,6 +47,7 @@ class SequencedEventTest {
         assertNull(event.quantity());
     }
 
+    /** 下单工厂：订单号等于定序号，填 direction/price/quantity，充值字段为 null。 */
     @Test
     void createOrderFactoryShouldUseSequenceIdAsOrderId() {
         SequencedEvent event = SequencedEvent.createOrder(7, 6, 1700000001000L,
@@ -60,6 +67,7 @@ class SequencedEventTest {
         assertNull(event.amount());
     }
 
+    /** 撤单工厂：只带 userId 和目标 orderId，其余业务字段全为 null。 */
     @Test
     void cancelOrderFactoryShouldCarryTargetOrderIdAndNoBusinessPayload() {
         SequencedEvent event = SequencedEvent.cancelOrder(9, 8, 1700000002000L, 2, 7);

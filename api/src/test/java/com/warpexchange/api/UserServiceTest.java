@@ -1,15 +1,19 @@
 package com.warpexchange.api;
 
+// 用户服务里的两个返回类型
 import com.warpexchange.api.UserService.LoginResult;
 import com.warpexchange.api.UserService.User;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
+// 并发测试工具
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+// 断言：相等 / 为假 / 不相等 / 非空 / 为空 / 抛异常 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -23,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class UserServiceTest {
 
+    /** 注册：邮箱去空格转小写、只存 BCrypt 哈希、用户 ID 从 2 开始分配。 */
     @Test
     void registerShouldNormalizeEmailHashPasswordAndAssignIdsFromTwo() {
         UserService service = new UserService();
@@ -44,6 +49,7 @@ class UserServiceTest {
         assertNotEquals(alice.passwordHash(), carol.passwordHash());
     }
 
+    /** 注册拒绝 null、空串和格式非法的邮箱。 */
     @Test
     void registerShouldRejectInvalidEmail() {
         UserService service = new UserService();
@@ -56,6 +62,7 @@ class UserServiceTest {
         assertThrows(IllegalArgumentException.class, () -> service.register("a b@c.com", "secret123"));
     }
 
+    /** 注册拒绝不足 6 位或为 null 的密码。 */
     @Test
     void registerShouldRejectShortOrNullPassword() {
         UserService service = new UserService();
@@ -66,6 +73,7 @@ class UserServiceTest {
                 () -> service.register("a@b.com", null));
     }
 
+    /** 重复邮箱（不区分大小写）注册失败，提示 email already registered。 */
     @Test
     void registerDuplicateEmailShouldFailRegardlessOfCase() {
         UserService service = new UserService();
@@ -76,6 +84,7 @@ class UserServiceTest {
         assertEquals("email already registered", ex.getMessage());
     }
 
+    /** 登录成功返回非空 token，token 能换回对应用户 ID。 */
     @Test
     void loginShouldReturnTokenThatAuthenticatesToUserId() {
         UserService service = new UserService();
@@ -90,6 +99,7 @@ class UserServiceTest {
         assertEquals(user.id(), service.authenticate(login.token()));
     }
 
+    /** 密码错误和邮箱不存在返回同样的错误，不泄露邮箱是否注册过。 */
     @Test
     void loginShouldNotRevealWhetherEmailExists() {
         UserService service = new UserService();
@@ -108,6 +118,7 @@ class UserServiceTest {
                 () -> service.login("alice@example.com", null));
     }
 
+    /** 两次登录发独立 token，登出只注销当前 token，不影响另一个。 */
     @Test
     void logoutShouldInvalidateTokenOnly() {
         UserService service = new UserService();
@@ -123,6 +134,7 @@ class UserServiceTest {
         assertEquals(first.userId(), service.authenticate(second.token()));
     }
 
+    /** 未知 token 和 null 都返回 null，登出无效 token 不抛异常。 */
     @Test
     void authenticateShouldReturnNullForUnknownOrNullToken() {
         UserService service = new UserService();
@@ -136,6 +148,7 @@ class UserServiceTest {
         service.logout("not-a-real-token");
     }
 
+    /** 多线程并发注册同一邮箱：只有一个成功，其余全部抛重复注册异常。 */
     @Test
     void concurrentRegistrationWithSameEmailShouldLetOnlyOneSucceed() throws Exception {
         UserService service = new UserService();

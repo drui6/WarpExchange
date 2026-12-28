@@ -1,6 +1,8 @@
 package com.warpexchange.engine;
 
+// 订单实体：成交双方都是订单
 import com.warpexchange.common.OrderEntity;
+// 金额类型
 import java.math.BigDecimal;
 
 /**

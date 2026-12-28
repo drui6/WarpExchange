@@ -1,19 +1,25 @@
 package com.warpexchange.api;
 
+// JSON 解析工具：把响应体读成树
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+// 被测依赖：交易引擎与定序器
 import com.warpexchange.engine.TradingEngine;
 import com.warpexchange.sequencer.Sequencer;
+// JUnit 测试注解
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+// HTTP 媒体类型与 MockMvc 测试工具
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+// 断言：相等 / 为假 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+// MockMvc 请求构造与结果断言
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -24,15 +30,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class ApiControllerTest {
 
+    /** 共享的 JSON 解析器。 */
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** 用户服务，每个测试重新创建。 */
     private UserService userService;
+    /** 定序器，每个测试重新创建。 */
     private Sequencer sequencer;
+    /** 交易引擎，每个测试重新创建。 */
     private TradingEngine engine;
+    /** 模拟 HTTP 请求的 MockMvc。 */
     private MockMvc mockMvc;
+    /** 预注册的卖家 alice 的登录 token。 */
     private String aliceToken;
+    /** 预注册的买家 bob 的登录 token。 */
     private String bobToken;
 
+    /** 每个测试前重建控制器和依赖，并注册 alice、bob 两个用户拿到 token。 */
     @BeforeEach
     void setUp() {
         userService = new UserService();
@@ -47,10 +61,25 @@ class ApiControllerTest {
         bobToken = userService.login("bob@example.com", "secret123").token();
     }
 
+    /**
+     * 拼出 Authorization 头的值。
+     *
+     * @param token 登录 token
+     * @return "Bearer &lt;token&gt;"
+     */
     private static String bearer(String token) {
         return "Bearer " + token;
     }
 
+    /**
+     * 发 POST JSON 请求并断言状态码，返回解析后的响应体。
+     *
+     * @param url            请求路径
+     * @param token          登录 token，可为 null（不带 Authorization 头）
+     * @param body           JSON 请求体，可为 null（无请求体）
+     * @param expectedStatus 期望 HTTP 状态码
+     * @return 响应体 JSON 树
+     */
     private JsonNode postJson(String url, String token, String body, int expectedStatus)
             throws Exception {
         var builder = post(url);
@@ -67,6 +96,14 @@ class ApiControllerTest {
         return responseBody.isEmpty() ? MAPPER.nullNode() : MAPPER.readTree(responseBody);
     }
 
+    /**
+     * 发 GET 请求并断言状态码，返回解析后的响应体。
+     *
+     * @param url            请求路径
+     * @param token          登录 token，可为 null
+     * @param expectedStatus 期望 HTTP 状态码
+     * @return 响应体 JSON 树
+     */
     private JsonNode getJson(String url, String token, int expectedStatus) throws Exception {
         var builder = get(url);
         if (token != null) {
@@ -78,6 +115,7 @@ class ApiControllerTest {
         return MAPPER.readTree(result.getResponse().getContentAsString());
     }
 
+    /** 注册和登录接口：成功返回用户信息与 token，重复注册和密码错误返回 400。 */
     @Test
     void registerAndLoginEndpointsShouldWork() throws Exception {
         JsonNode registered = postJson("/api/register", null,
@@ -97,6 +135,7 @@ class ApiControllerTest {
                 "{\"email\":\"carol@example.com\",\"password\":\"wrong-pass\"}", 400);
     }
 
+    /** 受保护接口缺少或携带无效 token 时返回 401，盘口接口公开可访问。 */
     @Test
     void protectedEndpointsShouldRejectMissingOrInvalidToken() throws Exception {
         getJson("/api/assets", null, 401);
@@ -109,6 +148,7 @@ class ApiControllerTest {
         getJson("/api/orderbook", null, 200);
     }
 
+    /** 充值入账；金额非正或缺少资产类型返回 400，且非法请求不消耗定序号、不进引擎。 */
     @Test
     void depositShouldCreditAssetsAndRejectNonPositiveAmountBeforeSequencer() throws Exception {
         JsonNode assets = postJson("/api/deposit", aliceToken,
@@ -134,6 +174,7 @@ class ApiControllerTest {
                 .compareTo(after.get(0).get("available").decimalValue()));
     }
 
+    /** 下单参数校验：价格非正、数量非正、缺方向或缺价格都返回 400 且不消耗定序号。 */
     @Test
     void createOrderShouldValidateFieldsBeforeSequencer() throws Exception {
         postJson("/api/deposit", aliceToken, "{\"assetType\":\"USD\",\"amount\":10000}", 200);
@@ -153,6 +194,7 @@ class ApiControllerTest {
         assertEquals(processedBefore, engine.getLastProcessedSequenceId());
     }
 
+    /** 完整交易流程：卖家挂单、盘口可见、买家吃单按 Maker 价成交、双方资产正确。 */
     @Test
     void fullTradingFlowThroughHttpShouldMatchAndSettle() throws Exception {
         // 卖家 alice 充 1 BTC，买家 bob 充 61000 USD
@@ -195,6 +237,7 @@ class ApiControllerTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 余额不足下单返回 200 但 success=false，order 为 null，不产生活动订单。 */
     @Test
     void insufficientBalanceShouldReturnSuccessFalse() throws Exception {
         JsonNode result = postJson("/api/orders", aliceToken,
@@ -206,6 +249,7 @@ class ApiControllerTest {
         assertEquals(0, getJson("/api/orders", aliceToken, 200).size());
     }
 
+    /** 撤自己的挂单返回 cancelled=true，订单移除且冻结 USD 退回。 */
     @Test
     void cancelOwnRestingOrderShouldReturnCancelledTrueAndRefund() throws Exception {
         postJson("/api/deposit", aliceToken, "{\"assetType\":\"USD\",\"amount\":60000}", 200);
@@ -225,6 +269,7 @@ class ApiControllerTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 撤不存在的订单返回 cancelled=false（修复前会误报 true）。 */
     @Test
     void cancelMissingOrderShouldReturnCancelledFalse() throws Exception {
         JsonNode result = postJson("/api/orders/9999/cancel", aliceToken, null, 200);
@@ -232,6 +277,7 @@ class ApiControllerTest {
         assertFalse(result.get("cancelled").asBoolean());
     }
 
+    /** 撤别人的订单返回 cancelled=false，订单保留且总账平衡。 */
     @Test
     void cancelAnotherUsersOrderShouldReturnCancelledFalseAndKeepOrder() throws Exception {
         postJson("/api/deposit", aliceToken, "{\"assetType\":\"USD\",\"amount\":60000}", 200);
@@ -249,6 +295,7 @@ class ApiControllerTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 活动订单查询只返回当前用户自己的订单。 */
     @Test
     void ordersEndpointShouldListOnlyOwnActiveOrders() throws Exception {
         postJson("/api/deposit", aliceToken, "{\"assetType\":\"USD\",\"amount\":60000}", 200);
@@ -263,6 +310,7 @@ class ApiControllerTest {
         assertEquals(0, bobOrders.size());
     }
 
+    /** 注册响应不泄露密码哈希和明文密码。 */
     @Test
     void responseShouldNotLeakPasswordHash() throws Exception {
         MvcResult result = mockMvc.perform(post("/api/register")

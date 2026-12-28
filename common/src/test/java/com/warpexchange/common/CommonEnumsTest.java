@@ -1,12 +1,18 @@
 package com.warpexchange.common;
 
+// 断言：相等 / 抛异常
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
+/**
+ * 公共枚举单元测试：验证买卖方向、订单状态、资产类型的取值和顺序。
+ */
 class CommonEnumsTest {
 
+    /** 买卖方向只允许 BUY 和 SELL，顺序固定。 */
     @Test
     void directionShouldOnlyContainBuyAndSellInOrder() {
         Direction[] values = Direction.values();
@@ -18,6 +24,7 @@ class CommonEnumsTest {
         assertThrows(IllegalArgumentException.class, () -> Direction.valueOf("HOLD"));
     }
 
+    /** 订单状态包含生命周期四个状态，顺序固定。 */
     @Test
     void orderStatusShouldContainAllLifecycleStatesInOrder() {
         OrderStatus[] values = OrderStatus.values();
@@ -30,6 +37,7 @@ class CommonEnumsTest {
         assertThrows(IllegalArgumentException.class, () -> OrderStatus.valueOf("FILLED"));
     }
 
+    /** 资产类型只有 USD 和 BTC 两种。 */
     @Test
     void assetTypeShouldOnlyContainUsdAndBtc() {
         AssetType[] values = AssetType.values();

@@ -1,6 +1,8 @@
 package com.warpexchange.common;
 
+// 金额类型：钱不能用 double，必须用 BigDecimal
 import java.math.BigDecimal;
+// 空值检查工具：构造和 setter 快速失败
 import java.util.Objects;
 
 /**
@@ -48,8 +50,13 @@ public class AssetEntity {
         return available.add(frozen);
     }
 
+    /** 资产所属用户 ID。 */
     public long getUserId() { return userId; }
+
+    /** 资产类型（USD / BTC）。 */
     public AssetType getType() { return type; }
+
+    /** 可用余额。 */
     public BigDecimal getAvailable() { return available; }
 
     /**
@@ -60,6 +67,7 @@ public class AssetEntity {
         this.available = Objects.requireNonNull(available);
     }
 
+    /** 冻结余额。 */
     public BigDecimal getFrozen() { return frozen; }
 
     /** 设置冻结余额。同样只应由资产系统调用。 */

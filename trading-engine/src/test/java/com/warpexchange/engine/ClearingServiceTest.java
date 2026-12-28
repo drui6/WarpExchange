@@ -20,14 +20,21 @@ import org.junit.jupiter.api.Test;
  */
 class ClearingServiceTest {
 
+    /** 买家用户 ID。 */
     private static final long BUYER = 2L;
+    /** 卖家用户 ID。 */
     private static final long SELLER = 3L;
 
+    /** 资产系统。 */
     private AssetService assetService;
+    /** 订单系统。 */
     private OrderService orderService;
+    /** 撮合引擎。 */
     private MatchingEngine matchingEngine;
+    /** 待测的清算服务。 */
     private ClearingService clearingService;
 
+    /** 每个测试前重建四组件，保证用例之间互不影响。 */
     private void initServices() {
         assetService = new AssetService();
         orderService = new OrderService(assetService);
@@ -35,11 +42,28 @@ class ClearingServiceTest {
         clearingService = new ClearingService(assetService, orderService, matchingEngine);
     }
 
+    /**
+     * 断言金额相等，用 compareTo 避免 BigDecimal 精度差异。
+     *
+     * @param expected 期望金额字符串
+     * @param actual   实际金额
+     */
     private void assertAmount(String expected, BigDecimal actual) {
         assertEquals(0, new BigDecimal(expected).compareTo(actual),
                 () -> "expected " + expected + " but was " + actual);
     }
 
+    /**
+     * 下单并撮合，返回撮合结果列表（未清算）。
+     *
+     * @param sequenceId 定序号
+     * @param orderId    订单 ID
+     * @param userId     用户 ID
+     * @param direction  买卖方向
+     * @param price      价格字符串
+     * @param quantity   数量字符串
+     * @return 撮合结果列表
+     */
     private List<MatchResult> placeAndMatch(long sequenceId, long orderId, long userId,
                                             Direction direction, String price, String quantity) {
         OrderEntity order = orderService.createOrder(sequenceId, orderId, userId, direction,
@@ -48,6 +72,7 @@ class ClearingServiceTest {
         return matchingEngine.processOrder(order);
     }
 
+    /** 全额成交：买家付钱退差价得币、卖家得钱，双方移出活动名单和盘口。 */
     @Test
     void fullMatchShouldPaySellerRefundPriceDifferenceAndRemoveBothOrders() {
         initServices();
@@ -86,6 +111,7 @@ class ClearingServiceTest {
         assertTrue(assetService.checkTotalZero());
     }
 
+    /** 部分成交：已成交部分退差价，买单剩余部分继续挂簿并保持 PARTIALLY_FILLED。 */
     @Test
     void partialFillShouldRefundDifferenceOnFilledPartAndKeepBuyOrderActive() {
         initServices();
@@ -126,6 +152,7 @@ class ClearingServiceTest {
         assertTrue(assetService.checkTotalZero());
     }
 
+    /** 卖单做 Taker 吃买单 Maker：按 Maker 价成交，清算时买卖角色不能搞反。 */
     @Test
     void sellTakerMatchingBuyMakerShouldSettleWithCorrectRoles() {
         initServices();
@@ -159,6 +186,7 @@ class ClearingServiceTest {
         assertTrue(assetService.checkTotalZero());
     }
 
+    /** 一单吃多档：逐笔清算全部成功，只有完全成交的订单被移除，部分成交的留在盘口。 */
     @Test
     void takerEatingMultipleMakersShouldSettleEachMatchAndOnlyRemoveFullyFilled() {
         initServices();
@@ -213,6 +241,7 @@ class ClearingServiceTest {
         assertTrue(assetService.checkTotalZero());
     }
 
+    /** 撤单：摘单簿、解冻剩余资产、状态置为 CANCELLED 并移出活动名单；重复撤单返回 null。 */
     @Test
     void cancelOrderShouldUnfreezeAndRemoveRestingBuyAndSellOrders() {
         initServices();
@@ -250,6 +279,7 @@ class ClearingServiceTest {
         assertTrue(assetService.checkTotalZero());
     }
 
+    /** 部分成交后撤单：只解冻未成交部分对应的资产，已成交部分不受影响。 */
     @Test
     void cancelPartiallyFilledOrderShouldOnlyUnfreezeRemainingAmount() {
         initServices();
@@ -283,6 +313,7 @@ class ClearingServiceTest {
         assertTrue(assetService.checkTotalZero());
     }
 
+    /** 账本与订单状态不一致导致划账失败时，抛异常暴露问题而不是悄悄吞掉。 */
     @Test
     void settleShouldThrowIllegalStateExceptionWhenLedgerInconsistent() {
         initServices();

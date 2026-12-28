@@ -1,15 +1,21 @@
 package com.warpexchange.engine;
 
+// 公共模型：资产类型、买卖方向、订单实体、订单状态
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
 import com.warpexchange.common.OrderStatus;
+// 引擎门面内部的返回类型
 import com.warpexchange.engine.TradingEngine.CreateOrderResult;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
+// 金额类型
 import java.math.BigDecimal;
+// 列表容器
 import java.util.List;
 
+// 断言：相等 / 为假 / 为空 / 同一实例 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -23,23 +29,51 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TradingEngineExtraTest {
 
+    /** 买家用户 ID。 */
     private static final long BUYER = 2L;
+    /** 卖家用户 ID。 */
     private static final long SELLER = 3L;
 
+    /**
+     * 断言金额相等，用 compareTo 避免 BigDecimal 精度差异。
+     *
+     * @param expected 期望金额字符串
+     * @param actual   实际金额
+     */
     private static void assertAmount(String expected, BigDecimal actual) {
         assertEquals(0, new BigDecimal(expected).compareTo(actual),
                 "expected " + expected + " but was " + actual);
     }
 
+    /**
+     * 取用户某资产的可用余额。
+     *
+     * @param engine 交易引擎
+     * @param userId 用户 ID
+     * @param type   资产类型
+     * @return 可用余额
+     */
     private static BigDecimal available(TradingEngine engine, long userId, AssetType type) {
         return engine.getAssets(userId).get(type).getAvailable();
     }
 
+    /**
+     * 取用户某资产的冻结余额。
+     *
+     * @param engine 交易引擎
+     * @param userId 用户 ID
+     * @param type   资产类型
+     * @return 冻结余额
+     */
     private static BigDecimal frozen(TradingEngine engine, long userId, AssetType type) {
         return engine.getAssets(userId).get(type).getFrozen();
     }
 
-    /** 建一个买家充值 61000 USD、卖家充值 1 BTC 的引擎。 */
+    /**
+     * 建一个买家充值 61000 USD、卖家充值 1 BTC 的引擎。
+     *
+     * @return 已充值的交易引擎
+     */
     private static TradingEngine fundedEngine() {
         TradingEngine engine = new TradingEngine();
         assertTrue(engine.deposit(BUYER, AssetType.USD, new BigDecimal("61000")));
@@ -47,6 +81,7 @@ class TradingEngineExtraTest {
         return engine;
     }
 
+    /** 充值增加可用余额，未充值的资产自动开户为零，总账保持平衡。 */
     @Test
     void depositShouldIncreaseAvailableAndKeepLedgerBalanced() {
         TradingEngine engine = new TradingEngine();
@@ -64,6 +99,7 @@ class TradingEngineExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 余额不足下单失败：返回 null 订单、空成交，不登记订单也不改资产。 */
     @Test
     void createOrderWithInsufficientBalanceShouldFailAndRegisterNothing() {
         TradingEngine engine = new TradingEngine();
@@ -82,6 +118,7 @@ class TradingEngineExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 挂买单：冻结价格 × 数量 USD，订单进入买盘和活动订单列表。 */
     @Test
     void restingBuyOrderShouldFreezeUsdAndQueueInBuyBook() {
         TradingEngine engine = fundedEngine();
@@ -101,6 +138,7 @@ class TradingEngineExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 挂卖单：冻结数量个 BTC，订单进入卖盘和活动订单列表。 */
     @Test
     void restingSellOrderShouldFreezeBtcAndQueueInSellBook() {
         TradingEngine engine = fundedEngine();
@@ -118,6 +156,7 @@ class TradingEngineExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 卖单 Taker 吃买单 Maker：按买单挂单价成交，双方完全成交。 */
     @Test
     void sellTakerShouldMatchBuyMakerAtMakerPrice() {
         TradingEngine engine = fundedEngine();
@@ -140,6 +179,7 @@ class TradingEngineExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 一笔买单连续吃两个卖单：逐笔按各自 Maker 价成交并清算，盘口清空。 */
     @Test
     void buyTakerEatingMultipleMakersShouldSettleEveryMatch() {
         TradingEngine engine = new TradingEngine();
@@ -171,6 +211,7 @@ class TradingEngineExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 部分成交后撤单：剩余未成交部分对应的冻结 BTC 退回可用，已成交部分不受影响。 */
     @Test
     void partialFillShouldKeepRemainderInBookAndCancelShouldRefundIt() {
         TradingEngine engine = new TradingEngine();
@@ -201,6 +242,7 @@ class TradingEngineExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 撤买单：冻结的 USD 全额退回可用，订单移出买盘和活动列表。 */
     @Test
     void cancelBuyOrderShouldRefundFrozenUsd() {
         TradingEngine engine = fundedEngine();
@@ -217,6 +259,7 @@ class TradingEngineExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 越权撤单：撤别人的订单返回 null，订单和冻结资产原封不动。 */
     @Test
     void cancelOrderOfAnotherUserShouldBeRejected() {
         TradingEngine engine = fundedEngine();
@@ -231,6 +274,7 @@ class TradingEngineExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 撤不存在或已完全成交的订单返回 null，不改变状态。 */
     @Test
     void cancelMissingOrAlreadyFilledOrderShouldReturnNull() {
         TradingEngine engine = fundedEngine();
@@ -247,6 +291,7 @@ class TradingEngineExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 相同事件序列在两个引擎上重放，最终账本和盘口完全一致。 */
     @Test
     void deterministicReplayShouldProduceIdenticalResult() {
         // 同样的事件序列跑两次，最终账本、盘口、成交列表完全一致

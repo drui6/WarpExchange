@@ -1,12 +1,16 @@
 package com.warpexchange.engine;
 
+// 公共模型：资产类型、买卖方向、订单状态
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderStatus;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
+// 金额类型
 import java.math.BigDecimal;
 
+// 断言：相等 / 为假 / 非空 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -19,11 +23,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TradingEngineTest {
 
+    /**
+     * 把字符串转成 BigDecimal，省得每处都写 new BigDecimal。
+     *
+     * @param value 数值字符串
+     * @return 对应的 BigDecimal
+     */
     private static BigDecimal bd(String value) {
         return new BigDecimal(value);
     }
 
-    /** 断言用户某资产的可用余额。 */
+    /**
+     * 断言用户某资产的可用余额。
+     *
+     * @param engine   交易引擎
+     * @param userId   用户 ID
+     * @param type     资产类型
+     * @param expected 期望余额字符串
+     */
     private static void assertAvailable(TradingEngine engine, long userId,
                                         AssetType type, String expected) {
         BigDecimal actual = engine.getAssets(userId).get(type).getAvailable();
@@ -31,6 +48,7 @@ class TradingEngineTest {
                 "user " + userId + " " + type + " expected " + expected + " but was " + actual);
     }
 
+    /** 全额成交：买家按 Maker 价成交并退差价，卖家得钱，盘口和活动订单清空。 */
     @Test
     void fullMatchWithRefund() {
         TradingEngine engine = new TradingEngine();
@@ -63,6 +81,7 @@ class TradingEngineTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 价格不交叉时双方挂簿，随后各自撤单，冻结资产全额退回。 */
     @Test
     void noMatchThenCancel() {
         TradingEngine engine = new TradingEngine();
@@ -90,6 +109,7 @@ class TradingEngineTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 部分成交：卖单成交一部分后剩余部分继续挂簿，状态为 PARTIALLY_FILLED。 */
     @Test
     void partialFill() {
         TradingEngine engine = new TradingEngine();
@@ -109,6 +129,7 @@ class TradingEngineTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 余额不足下单失败：返回 success=false，不产生订单也不改资产。 */
     @Test
     void insufficientBalanceFails() {
         TradingEngine engine = new TradingEngine();

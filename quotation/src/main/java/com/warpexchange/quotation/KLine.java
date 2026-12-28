@@ -1,5 +1,6 @@
 package com.warpexchange.quotation;
 
+// 金额类型
 import java.math.BigDecimal;
 
 /**
@@ -12,15 +13,28 @@ import java.math.BigDecimal;
  */
 public class KLine {
 
+    /** 桶起始时间戳（按 UTC 对齐）。 */
     private final long startTime;
+    /** 开盘价：桶内第一笔成交价，永不改变。 */
     private final BigDecimal open;
+    /** 最高价：桶内最高成交价。 */
     private BigDecimal high;
+    /** 最低价：桶内最低成交价。 */
     private BigDecimal low;
+    /** 收盘价：桶内最新一笔成交价。 */
     private BigDecimal close;
+    /** 成交量：桶内成交数量之和。 */
     private BigDecimal volume;
+    /** 成交笔数：桶内 Tick 个数。 */
     private long tradeCount;
 
-    /** 第一笔 Tick 落桶时建 K 线，四个价格都是它。 */
+    /**
+     * 第一笔 Tick 落桶时建 K 线，四个价格都是它。
+     *
+     * @param startTime 桶起始时间戳
+     * @param price     第一笔成交价
+     * @param quantity  第一笔成交数量
+     */
     public KLine(long startTime, BigDecimal price, BigDecimal quantity) {
         this.startTime = startTime;
         this.open = price;
@@ -31,7 +45,12 @@ public class KLine {
         this.tradeCount = 1;
     }
 
-    /** 后续 Tick 更新：刷新高低收盘，累加成交量。开盘价永不改变。 */
+    /**
+     * 后续 Tick 更新：刷新高低收盘，累加成交量。开盘价永不改变。
+     *
+     * @param price    本次成交价
+     * @param quantity 本次成交数量
+     */
     public void update(BigDecimal price, BigDecimal quantity) {
         if (price.compareTo(high) > 0) {
             high = price;
@@ -44,30 +63,37 @@ public class KLine {
         tradeCount++;
     }
 
+    /** 桶起始时间戳。 */
     public long getStartTime() {
         return startTime;
     }
 
+    /** 开盘价。 */
     public BigDecimal getOpen() {
         return open;
     }
 
+    /** 最高价。 */
     public BigDecimal getHigh() {
         return high;
     }
 
+    /** 最低价。 */
     public BigDecimal getLow() {
         return low;
     }
 
+    /** 收盘价。 */
     public BigDecimal getClose() {
         return close;
     }
 
+    /** 成交量。 */
     public BigDecimal getVolume() {
         return volume;
     }
 
+    /** 成交笔数。 */
     public long getTradeCount() {
         return tradeCount;
     }

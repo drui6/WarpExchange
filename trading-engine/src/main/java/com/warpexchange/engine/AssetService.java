@@ -1,11 +1,16 @@
 package com.warpexchange.engine;
 
+// 公共模型：资产实体、资产类型
 import com.warpexchange.common.AssetEntity;
 import com.warpexchange.common.AssetType;
 
+// 金额类型
 import java.math.BigDecimal;
+// 按枚举索引的 Map：资产类型只有两种，用 EnumMap 更紧凑
 import java.util.EnumMap;
+// Map 接口
 import java.util.Map;
+// 并发安全的 Map：读操作可多线程
 import java.util.concurrent.ConcurrentHashMap;
 
 /**

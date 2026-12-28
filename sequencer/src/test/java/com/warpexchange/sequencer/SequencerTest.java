@@ -1,22 +1,31 @@
 package com.warpexchange.sequencer;
 
+// 公共模型：资产类型、买卖方向
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
+// 定序事件格式
 import com.warpexchange.common.event.EventType;
 import com.warpexchange.common.event.SequencedEvent;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
+// 金额类型
 import java.math.BigDecimal;
+// 列表与有序集合，用于收集并发结果
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+// 并发容器与线程池工具
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+// 原子计数
+import java.util.concurrent.atomic.AtomicInteger;
 
+// 断言：相等 / 为空 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -26,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class SequencerTest {
 
+    /** 新启动从 1 开始发号，previousId 串成链，三种事件字段填写正确。 */
     @Test
     void freshSequencerShouldStartAtOneAndChainPreviousId() {
         Sequencer sequencer = new Sequencer();
@@ -64,6 +74,7 @@ class SequencerTest {
         assertEquals(3, sequencer.getLastSequenceId());
     }
 
+    /** 恢复启动：从传入的已有最大序号之后继续发号。 */
     @Test
     void restoreShouldContinueAfterGivenLastSequenceId() {
         Sequencer sequencer = new Sequencer(100);
@@ -76,13 +87,16 @@ class SequencerTest {
         assertEquals(101, sequencer.getLastSequenceId());
     }
 
+    /** 多线程并发发号：序号不重复、不跳号，链条 previousId 始终等于前一个序号。 */
     @Test
     void concurrentSequencingShouldNeverDuplicateOrSkipSequenceIds() throws Exception {
         int threads = 8;
         int perThread = 200;
         int total = threads * perThread;
         Sequencer sequencer = new Sequencer();
+        // 记录所有发出去的序号，用于查重
         Set<Long> sequenceIds = ConcurrentHashMap.newKeySet();
+        // 收集所有事件，用于校验 previousId 链条
         List<SequencedEvent> events = new ArrayList<>();
         Object lock = new Object();
         ExecutorService pool = Executors.newFixedThreadPool(threads);

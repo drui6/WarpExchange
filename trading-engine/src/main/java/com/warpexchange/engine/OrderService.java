@@ -1,11 +1,16 @@
 package com.warpexchange.engine;
 
+// 公共模型：资产类型、买卖方向、订单实体
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
+// 金额类型
 import java.math.BigDecimal;
+// 列表接口
 import java.util.List;
+// Map 接口
 import java.util.Map;
+// 并发安全的 Map：活动订单双索引
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -30,6 +35,11 @@ public class OrderService {
     /** 活动订单索引二：用户 ID →（订单 ID → 订单）。 */
     private final Map<Long, Map<Long, OrderEntity>> userOrders = new ConcurrentHashMap<>();
 
+    /**
+     * 创建订单服务。
+     *
+     * @param assetService 资产系统，建单前先冻结资产
+     */
     public OrderService(AssetService assetService) {
         this.assetService = assetService;
     }

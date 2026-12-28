@@ -1,9 +1,14 @@
 package com.warpexchange.quotation;
 
+// 金额类型
 import java.math.BigDecimal;
+// 按枚举索引的 Map：K 线周期只有四种
 import java.util.EnumMap;
+// 列表接口
 import java.util.List;
+// Map 接口
 import java.util.Map;
+// 红黑树：按桶起始时间排序存 K 线
 import java.util.TreeMap;
 
 /**
@@ -19,7 +24,13 @@ import java.util.TreeMap;
  */
 public class QuotationService {
 
-    /** 成交 Tick：一笔成交的价格、数量和时间。 */
+    /**
+     * 成交 Tick：一笔成交的价格、数量和时间。
+     *
+     * @param price     成交价
+     * @param quantity  成交数量
+     * @param createdAt 成交时间（毫秒时间戳）
+     */
     public record Tick(BigDecimal price, BigDecimal quantity, long createdAt) {
     }
 
@@ -30,13 +41,18 @@ public class QuotationService {
     /** 最新成交价，没成交过为 null。 */
     private BigDecimal lastPrice;
 
+    /** 创建行情服务：为四种周期各初始化一个空的 K 线表。 */
     public QuotationService() {
         for (KLineInterval interval : KLineInterval.values()) {
             kLinesByInterval.put(interval, new TreeMap<>());
         }
     }
 
-    /** 接收一笔成交，更新四种周期 K 线和最新价。 */
+    /**
+     * 接收一笔成交，更新四种周期 K 线和最新价。
+     *
+     * @param tick 成交 Tick
+     */
     public synchronized void onTick(Tick tick) {
         lastPrice = tick.price();
         for (KLineInterval interval : KLineInterval.values()) {
@@ -51,7 +67,13 @@ public class QuotationService {
         }
     }
 
-    /** 取某周期最近 limit 根 K 线，按时间从旧到新。 */
+    /**
+     * 取某周期最近 limit 根 K 线，按时间从旧到新。
+     *
+     * @param interval K 线周期
+     * @param limit    最多返回多少根
+     * @return 从旧到新排列的 K 线列表
+     */
     public synchronized List<KLine> getKLines(KLineInterval interval, int limit) {
         List<KLine> all = List.copyOf(kLinesByInterval.get(interval).values());
         int from = Math.max(0, all.size() - limit);

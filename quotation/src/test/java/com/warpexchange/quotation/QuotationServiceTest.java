@@ -1,11 +1,16 @@
 package com.warpexchange.quotation;
 
+// 行情服务的成交 Tick 类型
 import com.warpexchange.quotation.QuotationService.Tick;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
+// 金额类型
 import java.math.BigDecimal;
+// 列表容器
 import java.util.List;
 
+// 断言：相等 / 为空 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -18,15 +23,28 @@ class QuotationServiceTest {
     /** 分钟对齐的时间戳（1700000040000 / 60000 整除）。 */
     private static final long MINUTE_ALIGNED = 1_700_000_040_000L;
 
+    /**
+     * 把字符串转成 BigDecimal。
+     *
+     * @param value 数值字符串
+     * @return 对应的 BigDecimal
+     */
     private static BigDecimal bd(String value) {
         return new BigDecimal(value);
     }
 
+    /**
+     * 断言金额相等，用 compareTo 避免 BigDecimal 精度差异。
+     *
+     * @param expected 期望金额字符串
+     * @param actual   实际金额
+     */
     private static void assertAmount(String expected, BigDecimal actual) {
         assertEquals(0, bd(expected).compareTo(actual),
                 "expected " + expected + " but was " + actual);
     }
 
+    /** 四种周期的毫秒数和分桶对齐规则（UTC 整除）。 */
     @Test
     void intervalsShouldHaveExpectedMillisAndAlignBuckets() {
         assertEquals(1_000L, KLineInterval.SECOND.millis());
@@ -48,6 +66,7 @@ class QuotationServiceTest {
         assertEquals(0, dayStart % 86_400_000L);
     }
 
+    /** 首笔 Tick 在四种周期各生成一根 K 线，开高低收相等、成交量为该笔数量、笔数为 1。 */
     @Test
     void firstTickShouldCreateOneKLinePerInterval() {
         QuotationService service = new QuotationService();
@@ -69,6 +88,7 @@ class QuotationServiceTest {
         }
     }
 
+    /** 同一桶内多笔 Tick 聚合：开高低收、成交量和成交笔数正确。 */
     @Test
     void ticksInSameBucketShouldAggregateOhlcAndVolume() {
         QuotationService service = new QuotationService();
@@ -91,6 +111,7 @@ class QuotationServiceTest {
         assertEquals(4, kLine.getTradeCount());
     }
 
+    /** 跨桶 Tick 生成多根 K 线，按时间从旧到新排列；同分钟内的多笔合并到分钟线。 */
     @Test
     void ticksAcrossBucketsShouldCreateSeparateKLinesInChronologicalOrder() {
         QuotationService service = new QuotationService();
@@ -115,6 +136,7 @@ class QuotationServiceTest {
         assertAmount("60200", minutes.get(0).getClose());
     }
 
+    /** 取最近 limit 根 K 线，按时间从旧到新；limit 超过总数取全部，0 返回空。 */
     @Test
     void getKLinesShouldReturnLatestLimitInOldToNewOrder() {
         QuotationService service = new QuotationService();
@@ -137,6 +159,7 @@ class QuotationServiceTest {
         assertTrue(service.getKLines(KLineInterval.MINUTE, 0).isEmpty());
     }
 
+    /** 最新价：没成交过为 null，之后始终等于最后一笔 Tick 的价格。 */
     @Test
     void lastPriceShouldBeNullBeforeTicksAndTrackLatestTick() {
         QuotationService service = new QuotationService();
@@ -149,6 +172,7 @@ class QuotationServiceTest {
         assertAmount("59999.5", service.getLastPrice());
     }
 
+    /** 四种周期各自独立聚合：跨分钟但同小时的两笔，分钟线两根、小时线和日线各一根。 */
     @Test
     void intervalsShouldBeAggregatedIndependently() {
         QuotationService service = new QuotationService();

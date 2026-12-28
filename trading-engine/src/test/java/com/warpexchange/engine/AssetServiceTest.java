@@ -23,12 +23,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class AssetServiceTest {
 
-    /** 工具方法：断言金额相等。用 compareTo 比较，避免 1.0 和 1.00 被判不等。 */
+    /**
+     * 工具方法：断言金额相等。用 compareTo 比较，避免 1.0 和 1.00 被判不等。
+     *
+     * @param expected 期望金额字符串
+     * @param actual   实际金额
+     */
     private static void assertAmount(String expected, BigDecimal actual) {
         assertEquals(0, new BigDecimal(expected).compareTo(actual),
                 "expected " + expected + " but was " + actual);
     }
 
+    /** 充值与冻结：余额从可用转冻结，总额不变，负债账户为负。 */
     @Test
     void depositAndFreeze() {
         AssetService service = new AssetService();
@@ -47,6 +53,7 @@ class AssetServiceTest {
         assertTrue(service.checkTotalZero());
     }
 
+    /** 余额不足时冻结失败，返回 false 且资产不变。 */
     @Test
     void freezeMoreThanBalanceFails() {
         AssetService service = new AssetService();
@@ -59,6 +66,7 @@ class AssetServiceTest {
         assertTrue(service.checkTotalZero());
     }
 
+    /** 解冻把冻结金额转回可用。 */
     @Test
     void unfreezeReturnsMoney() {
         AssetService service = new AssetService();
@@ -72,6 +80,7 @@ class AssetServiceTest {
         assertTrue(service.checkTotalZero());
     }
 
+    /** 成交付款：买家冻结 USD 转卖家可用，差额解冻退回，卖家冻结 BTC 转买家可用。 */
     @Test
     void payFrozenToSeller() {
         AssetService service = new AssetService();
@@ -98,6 +107,7 @@ class AssetServiceTest {
 
     // ===== 以下为补充的边界与异常测试 =====
 
+    /** 资产账户按用户和类型自动开户并缓存同一实例，getAssets 返回两份资产。 */
     @Test
     void getAssetShouldAutoCreateAndCacheInstancePerUserAndType() {
         AssetService service = new AssetService();
@@ -117,6 +127,7 @@ class AssetServiceTest {
         assertTrue(service.checkTotalZero());
     }
 
+    /** 解冻金额超过冻结余额时失败且状态不变。 */
     @Test
     void unfreezeMoreThanFrozenShouldFailWithoutChangingState() {
         AssetService service = new AssetService();
@@ -129,6 +140,7 @@ class AssetServiceTest {
         assertTrue(service.checkTotalZero());
     }
 
+    /** 用户间直接转账受可用余额限制，余额不足则失败。 */
     @Test
     void directTransferBetweenUsersShouldRespectAvailableBalance() {
         AssetService service = new AssetService();
@@ -146,6 +158,7 @@ class AssetServiceTest {
         assertTrue(service.checkTotalZero());
     }
 
+    /** 负债账户的负数特权只限可用栏，冻结栏为 0 时不能转出。 */
     @Test
     void liabilityAccountShouldNotPayNegativeFromFrozenColumn() {
         AssetService service = new AssetService();
@@ -156,6 +169,7 @@ class AssetServiceTest {
         assertTrue(service.checkTotalZero());
     }
 
+    /** 转账金额为零、负数或 null 时抛异常且资产不变。 */
     @Test
     void tryTransferShouldRejectNonPositiveAndNullAmount() {
         AssetService service = new AssetService();

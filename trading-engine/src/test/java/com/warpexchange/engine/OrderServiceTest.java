@@ -1,5 +1,6 @@
 package com.warpexchange.engine;
 
+// 断言：相等 / 非空 / 为空 / 同一实例 / 抛异常 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -7,24 +8,40 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// 公共模型：资产类型、买卖方向、订单实体、订单状态
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
 import com.warpexchange.common.OrderStatus;
+// 金额类型
 import java.math.BigDecimal;
+// 列表容器
 import java.util.List;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
+/**
+ * 订单系统单元测试：下单冻结、双索引登记、移除订单和撤单解冻流程。
+ */
 class OrderServiceTest {
 
+    /** 买家用户 ID。 */
     private static final long BUYER = 2L;
+    /** 卖家用户 ID。 */
     private static final long SELLER = 3L;
 
+    /**
+     * 断言金额相等，用 compareTo 避免 BigDecimal 精度差异。
+     *
+     * @param expected 期望金额字符串
+     * @param actual   实际金额
+     */
     private void assertAmount(String expected, BigDecimal actual) {
         assertEquals(0, new BigDecimal(expected).compareTo(actual),
                 () -> "expected " + expected + " but was " + actual);
     }
 
+    /** 买单：冻结价格 × 数量 的 USD，并同时登记进订单 ID 和用户 ID 两个索引。 */
     @Test
     void createBuyOrderShouldFreezeUsdAndRegisterInBothIndexes() {
         AssetService assetService = new AssetService();
@@ -57,6 +74,7 @@ class OrderServiceTest {
         assertTrue(assetService.checkTotalZero());
     }
 
+    /** 卖单：冻结数量个 BTC，不动 USD。 */
     @Test
     void createSellOrderShouldFreezeBtcInsteadOfUsd() {
         AssetService assetService = new AssetService();
@@ -75,6 +93,7 @@ class OrderServiceTest {
         assertTrue(assetService.checkTotalZero());
     }
 
+    /** 冻结失败时下单返回 null，不登记订单也不扣资产。 */
     @Test
     void createOrderShouldReturnNullAndRegisterNothingWhenFreezeFails() {
         AssetService assetService = new AssetService();
@@ -105,6 +124,7 @@ class OrderServiceTest {
         assertTrue(assetService.checkTotalZero());
     }
 
+    /** 按用户查订单只返回该用户的订单，且返回不可变列表。 */
     @Test
     void getOrdersShouldOnlyReturnOrdersOfRequestedUserAndBeImmutable() {
         AssetService assetService = new AssetService();
@@ -126,6 +146,7 @@ class OrderServiceTest {
         assertEquals(2, orderService.getOrders(BUYER).size());
     }
 
+    /** 移除订单同步清两个索引，重复移除抛异常暴露状态异常。 */
     @Test
     void removeOrderShouldCleanBothIndexesAndRejectDoubleRemoval() {
         AssetService assetService = new AssetService();
@@ -153,6 +174,7 @@ class OrderServiceTest {
         assertTrue(assetService.checkTotalZero());
     }
 
+    /** 全额撤买单：改状态、解冻全部冻结 USD、移出活动订单双索引。 */
     @Test
     void fullCancelFlowShouldUnfreezeAssetAndRemoveFromActiveOrders() {
         AssetService assetService = new AssetService();
@@ -179,6 +201,7 @@ class OrderServiceTest {
         assertTrue(assetService.checkTotalZero());
     }
 
+    /** 部分成交后撤单：只解冻剩余未成交部分对应的冻结资金。 */
     @Test
     void partialFillThenCancelShouldSettleAndReleaseOnlyRemainingFrozen() {
         AssetService assetService = new AssetService();

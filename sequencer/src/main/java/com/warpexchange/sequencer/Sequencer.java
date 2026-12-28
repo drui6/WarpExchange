@@ -1,9 +1,12 @@
 package com.warpexchange.sequencer;
 
+// 公共模型：资产类型、买卖方向
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
+// 定序事件格式：发号就是构造它
 import com.warpexchange.common.event.SequencedEvent;
 
+// 金额类型
 import java.math.BigDecimal;
 
 /**
@@ -42,7 +45,14 @@ public class Sequencer {
         this.lastSequenceId = lastSequenceId;
     }
 
-    /** 给充值请求发号。 */
+    /**
+     * 给充值请求发号。
+     *
+     * @param userId    充值用户 ID
+     * @param assetType 资产类型
+     * @param amount    充值金额
+     * @return 带定序号和链信息的充值事件
+     */
     public synchronized SequencedEvent sequenceDeposit(long userId, AssetType assetType,
                                                        BigDecimal amount) {
         long sequenceId = ++lastSequenceId;
@@ -50,7 +60,15 @@ public class Sequencer {
                 System.currentTimeMillis(), userId, assetType, amount);
     }
 
-    /** 给下单请求发号。订单号就用定序号，天然唯一。 */
+    /**
+     * 给下单请求发号。订单号就用定序号，天然唯一。
+     *
+     * @param userId    下单用户 ID
+     * @param direction 买卖方向
+     * @param price     限价价格
+     * @param quantity  下单数量
+     * @return 带定序号和链信息的下单事件
+     */
     public synchronized SequencedEvent sequenceCreateOrder(long userId, Direction direction,
                                                            BigDecimal price, BigDecimal quantity) {
         long sequenceId = ++lastSequenceId;
@@ -58,7 +76,13 @@ public class Sequencer {
                 System.currentTimeMillis(), userId, direction, price, quantity);
     }
 
-    /** 给撤单请求发号。 */
+    /**
+     * 给撤单请求发号。
+     *
+     * @param userId  撤单用户 ID
+     * @param orderId 要撤的订单 ID
+     * @return 带定序号和链信息的撤单事件
+     */
     public synchronized SequencedEvent sequenceCancelOrder(long userId, long orderId) {
         long sequenceId = ++lastSequenceId;
         return SequencedEvent.cancelOrder(sequenceId, sequenceId - 1,

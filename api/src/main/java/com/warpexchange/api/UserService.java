@@ -1,11 +1,17 @@
 package com.warpexchange.api;
 
+// BCrypt 密码哈希（只引加密包，不引整套 Spring Security）
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+// Spring 服务注解
 import org.springframework.stereotype.Service;
 
+// Map 接口
 import java.util.Map;
+// UUID：生成随机登录 token
 import java.util.UUID;
+// 并发安全的 Map：用户表和登录态表
 import java.util.concurrent.ConcurrentHashMap;
+// 原子自增长整型：分配用户 ID
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -28,14 +34,28 @@ import java.util.concurrent.atomic.AtomicLong;
 @Service
 public class UserService {
 
-    /** 用户记录。passwordHash 是 BCrypt 哈希，不是明文。 */
+    /**
+     * 用户记录。passwordHash 是 BCrypt 哈希，不是明文。
+     *
+     * @param id           用户 ID（从 2 开始，1 号是负债账户）
+     * @param email        规范化后的邮箱（小写）
+     * @param passwordHash BCrypt 密码哈希
+     * @param createdAt    注册时间（毫秒时间戳）
+     */
     public record User(long id, String email, String passwordHash, long createdAt) {
     }
 
-    /** 登录结果：token 是登录凭证，userId 是用户编号。 */
+    /**
+     * 登录结果：token 是登录凭证，userId 是用户编号。
+     *
+     * @param token  随机登录凭证，客户端后续放在 Authorization: Bearer 头里
+     * @param userId 用户 ID
+     * @param email  用户邮箱
+     */
     public record LoginResult(String token, long userId, String email) {
     }
 
+    /** 密码加密器：BCrypt 自带随机盐，加密慢以拖慢暴力破解。 */
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     /** 邮箱 → 用户。邮箱统一小写存储，避免大小写重复注册。 */
@@ -50,6 +70,9 @@ public class UserService {
     /**
      * 注册新用户。
      *
+     * @param email    邮箱，不区分大小写
+     * @param password 密码明文，至少 6 位
+     * @return 新建的用户记录
      * @throws IllegalArgumentException 邮箱格式不对、密码太短或邮箱已注册
      */
     public User register(String email, String password) {
@@ -70,6 +93,9 @@ public class UserService {
      * 登录：校验密码，成功发 token。
      * 邮箱不存在和密码错误返回同样的错误，不泄露邮箱是否注册过。
      *
+     * @param email    邮箱
+     * @param password 密码明文
+     * @return 登录结果（token、userId、邮箱）
      * @throws IllegalArgumentException 邮箱或密码错误
      */
     public LoginResult login(String email, String password) {
@@ -83,19 +109,34 @@ public class UserService {
         return new LoginResult(token, user.id(), user.email());
     }
 
-    /** 用 token 换 userId，token 无效返回 null。 */
+    /**
+     * 用 token 换 userId，token 无效返回 null。
+     *
+     * @param token 登录凭证，可为 null
+     * @return 对应的 userId，无效或 null 时返回 null
+     */
     public Long authenticate(String token) {
         return token == null ? null : sessions.get(token);
     }
 
-    /** 登出：注销 token。 */
+    /**
+     * 登出：注销 token。
+     *
+     * @param token 要注销的登录凭证，null 时忽略
+     */
     public void logout(String token) {
         if (token != null) {
             sessions.remove(token);
         }
     }
 
-    /** 邮箱规范化：去空格、转小写、简单格式校验。 */
+    /**
+     * 邮箱规范化：去空格、转小写、简单格式校验。
+     *
+     * @param email 原始邮箱
+     * @return 规范化后的邮箱
+     * @throws IllegalArgumentException 邮箱为 null 或格式不合法
+     */
     private static String normalizeEmail(String email) {
         if (email == null) {
             throw new IllegalArgumentException("email is required");

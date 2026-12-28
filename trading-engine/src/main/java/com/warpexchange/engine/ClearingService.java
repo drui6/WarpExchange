@@ -1,10 +1,12 @@
 package com.warpexchange.engine;
 
+// 公共模型：资产类型、买卖方向、订单实体、订单状态
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
 import com.warpexchange.common.OrderStatus;
 
+// 金额类型
 import java.math.BigDecimal;
 
 /**
@@ -24,10 +26,20 @@ import java.math.BigDecimal;
  */
 public class ClearingService {
 
+    /** 资产系统：真正划账、解冻都走它。 */
     private final AssetService assetService;
+    /** 订单系统：完全成交或撤单后把订单移出活动名单。 */
     private final OrderService orderService;
+    /** 撮合引擎：撤单时把订单从订单簿摘下来。 */
     private final MatchingEngine matchingEngine;
 
+    /**
+     * 创建清算服务。
+     *
+     * @param assetService   资产系统
+     * @param orderService   订单系统
+     * @param matchingEngine 撮合引擎
+     */
     public ClearingService(AssetService assetService, OrderService orderService,
                            MatchingEngine matchingEngine) {
         this.assetService = assetService;

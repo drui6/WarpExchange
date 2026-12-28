@@ -1,15 +1,21 @@
 package com.warpexchange.engine;
 
+// 公共模型：资产类型、买卖方向、订单状态
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderStatus;
+// 定序事件格式
 import com.warpexchange.common.event.SequencedEvent;
+// 引擎事件处理的返回类型
 import com.warpexchange.engine.TradingEngine.ProcessResult;
 import com.warpexchange.engine.TradingEngine.ProcessStatus;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
+// 金额类型
 import java.math.BigDecimal;
 
+// 断言：相等 / 为假 / 非空 / 为空 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -21,13 +27,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TradingEngineEventExtraTest {
 
+    /** 买家用户 ID。 */
     private static final long BUYER = 2L;
+    /** 卖家用户 ID。 */
     private static final long SELLER = 3L;
 
+    /**
+     * 把字符串转成 BigDecimal，省得每处都写 new BigDecimal。
+     *
+     * @param value 数值字符串
+     * @return 对应的 BigDecimal
+     */
     private static BigDecimal bd(String value) {
         return new BigDecimal(value);
     }
 
+    /**
+     * 断言用户某资产的可用余额。
+     *
+     * @param engine   交易引擎
+     * @param userId   用户 ID
+     * @param type     资产类型
+     * @param expected 期望余额字符串
+     */
     private static void assertAvailable(TradingEngine engine, long userId,
                                         AssetType type, String expected) {
         BigDecimal actual = engine.getAssets(userId).get(type).getAvailable();
@@ -35,6 +57,7 @@ class TradingEngineEventExtraTest {
                 "user " + userId + " " + type + " expected " + expected + " but was " + actual);
     }
 
+    /** 充值事件：入账并推进已处理序号，orderResult 为 null、matches 为空。 */
     @Test
     void depositEventShouldCreditBalanceAndAdvanceSequence() {
         TradingEngine engine = new TradingEngine();
@@ -51,6 +74,7 @@ class TradingEngineEventExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 下单事件：挂单、撮合、清算都通过事件入口完成，返回下单结果和成交列表。 */
     @Test
     void createOrderEventsShouldMatchAndSettleThroughEventEntry() {
         TradingEngine engine = new TradingEngine();
@@ -82,6 +106,7 @@ class TradingEngineEventExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 迟到的旧事件序号小于等于已处理最大值，按 DUPLICATE 丢弃。 */
     @Test
     void olderEventShouldBeTreatedAsDuplicate() {
         TradingEngine engine = new TradingEngine();
@@ -99,6 +124,7 @@ class TradingEngineEventExtraTest {
         assertEquals(2, engine.getLastProcessedSequenceId());
     }
 
+    /** 撤单事件：解冻剩余资产，订单移出活动名单和盘口。 */
     @Test
     void cancelOrderEventShouldUnfreezeRemainingAssets() {
         TradingEngine engine = new TradingEngine();
@@ -121,6 +147,7 @@ class TradingEngineEventExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 越权撤单：撤单被拒但事件算处理完成，序号照常推进，订单保留。 */
     @Test
     void cancelByWrongUserShouldBeIgnoredButStillAdvanceSequence() {
         TradingEngine engine = new TradingEngine();
@@ -140,6 +167,7 @@ class TradingEngineEventExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 余额不足下单失败仍算 PROCESSED 并推进序号，后续事件不会被堵住。 */
     @Test
     void failedCreateOrderEventShouldStillAdvanceSequence() {
         TradingEngine engine = new TradingEngine();
@@ -163,6 +191,7 @@ class TradingEngineEventExtraTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 两个引擎重放同一事件流，最终序号、账本、盘口完全一致。 */
     @Test
     void replayingSameEventStreamOnTwoEnginesShouldEndInSameState() {
         TradingEngine first = new TradingEngine();

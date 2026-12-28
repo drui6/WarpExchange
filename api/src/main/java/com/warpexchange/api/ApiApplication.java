@@ -1,7 +1,9 @@
 package com.warpexchange.api;
 
+// 引擎门面与定序器：作为单例 Bean 注册
 import com.warpexchange.engine.TradingEngine;
 import com.warpexchange.sequencer.Sequencer;
+// Spring Boot 启动与自动配置、Bean 声明
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
@@ -17,6 +19,11 @@ import org.springframework.context.annotation.Bean;
 @SpringBootApplication
 public class ApiApplication {
 
+    /**
+     * 应用启动入口。
+     *
+     * @param args 命令行参数
+     */
     public static void main(String[] args) {
         SpringApplication.run(ApiApplication.class, args);
     }

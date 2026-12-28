@@ -1,13 +1,18 @@
 package com.warpexchange.engine;
 
+// 公共模型：资产实体、资产类型、买卖方向、订单实体
 import com.warpexchange.common.AssetEntity;
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
+// 定序事件格式：事件处理入口的入参
 import com.warpexchange.common.event.SequencedEvent;
 
+// 金额类型
 import java.math.BigDecimal;
+// 列表接口
 import java.util.List;
+// Map 接口
 import java.util.Map;
 
 /**
@@ -22,17 +27,27 @@ import java.util.Map;
  */
 public class TradingEngine {
 
+    /** 资产系统：账本，充值、冻结、划账都走它。 */
     private final AssetService assetService = new AssetService();
+    /** 订单系统：管理活动订单双索引。 */
     private final OrderService orderService = new OrderService(assetService);
+    /** 撮合引擎：维护买卖订单簿并撮合。 */
     private final MatchingEngine matchingEngine = new MatchingEngine();
+    /** 清算系统：按撮合结果划账、处理撤单解冻。 */
     private final ClearingService clearingService =
             new ClearingService(assetService, orderService, matchingEngine);
 
     /** 已处理的最大事件序号，0 表示还没处理过。去重和查漏都靠它。 */
     private long lastProcessedSequenceId;
 
-    /** 下单结果：订单为 null 表示余额不足下单失败；matches 是本次撮合成交列表。 */
+    /**
+     * 下单结果：订单为 null 表示余额不足下单失败；matches 是本次撮合成交列表。
+     *
+     * @param order   创建的订单，失败为 null
+     * @param matches 本次撮合产生的成交列表，无成交为空列表
+     */
     public record CreateOrderResult(OrderEntity order, List<MatchResult> matches) {
+        /** 下单是否成功（订单不为 null）。 */
         public boolean success() {
             return order != null;
         }

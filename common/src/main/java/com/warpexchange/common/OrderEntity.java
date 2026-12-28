@@ -1,6 +1,8 @@
 package com.warpexchange.common;
 
+// 金额类型：钱不能用 double，必须用 BigDecimal
 import java.math.BigDecimal;
+// 空值检查工具：构造时快速失败
 import java.util.Objects;
 
 /**
@@ -116,21 +118,30 @@ public class OrderEntity {
     // 以下都是只读的 getter。没有 setter：
     // 状态只能通过 fill() 和 cancel() 改变，外人不能乱改。
 
+    /** 订单 ID。 */
     public long getOrderId() { return orderId; }
 
+    /** 定序号，同价订单按它排队。 */
     public long getSequenceId() { return sequenceId; }
 
+    /** 下单用户 ID。 */
     public long getUserId() { return userId; }
 
+    /** 买卖方向。 */
     public Direction getDirection() { return direction; }
 
+    /** 限价价格。 */
     public BigDecimal getPrice() { return price; }
 
+    /** 下单总数量。 */
     public BigDecimal getQuantity() { return quantity; }
 
+    /** 剩余未成交数量。 */
     public BigDecimal getUnfilledQuantity() { return unfilledQuantity; }
 
+    /** 当前订单状态。 */
     public OrderStatus getStatus() { return status; }
 
+    /** 创建时间（毫秒时间戳）。 */
     public long getCreatedAt() { return createdAt; }
 }

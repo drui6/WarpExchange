@@ -1,12 +1,17 @@
 package com.warpexchange.engine;
 
+// 公共模型：资产类型、买卖方向
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
+// 定序事件格式
 import com.warpexchange.common.event.SequencedEvent;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
+// 金额类型
 import java.math.BigDecimal;
 
+// 断言：相等 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,10 +20,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class TradingEngineEventTest {
 
+    /**
+     * 把字符串转成 BigDecimal，省得每处都写 new BigDecimal。
+     *
+     * @param value 数值字符串
+     * @return 对应的 BigDecimal
+     */
     private static BigDecimal bd(String value) {
         return new BigDecimal(value);
     }
 
+    /**
+     * 断言用户某资产的可用余额。
+     *
+     * @param engine   交易引擎
+     * @param userId   用户 ID
+     * @param type     资产类型
+     * @param expected 期望余额字符串
+     */
     private static void assertAvailable(TradingEngine engine, long userId,
                                         AssetType type, String expected) {
         BigDecimal actual = engine.getAssets(userId).get(type).getAvailable();
@@ -26,6 +45,7 @@ class TradingEngineEventTest {
                 "user " + userId + " " + type + " expected " + expected + " but was " + actual);
     }
 
+    /** 同一事件重复投递返回 DUPLICATE，余额只入账一次，序号不推进。 */
     @Test
     void duplicateEventIgnored() {
         TradingEngine engine = new TradingEngine();
@@ -42,6 +62,7 @@ class TradingEngineEventTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 事件序号出现缺口时返回 GAP 暂停处理，补齐缺失事件后链条恢复。 */
     @Test
     void gapPausesUntilFilled() {
         TradingEngine engine = new TradingEngine();
@@ -69,6 +90,7 @@ class TradingEngineEventTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 一单吃多个 Maker 的回归测试：逐笔清算不重复移除 Taker，按价格优先成交。 */
     @Test
     void takerEatsMultipleMakers() {
         TradingEngine engine = new TradingEngine();

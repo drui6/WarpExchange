@@ -1,14 +1,19 @@
 package com.warpexchange.api;
 
+// 公共模型：资产实体、资产类型、买卖方向、订单实体、订单状态
 import com.warpexchange.common.AssetEntity;
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
 import com.warpexchange.common.OrderStatus;
+// 定序事件格式
 import com.warpexchange.common.event.SequencedEvent;
+// 引擎侧返回类型：成交记录、引擎门面
 import com.warpexchange.engine.MatchResult;
 import com.warpexchange.engine.TradingEngine;
+// 定序器：给写请求发号
 import com.warpexchange.sequencer.Sequencer;
+// Spring Web 注解与 HTTP 响应类型
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -20,8 +25,11 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+// 金额类型
 import java.math.BigDecimal;
+// 列表接口
 import java.util.List;
+// Map 接口：简单 JSON 响应
 import java.util.Map;
 
 /**
@@ -39,10 +47,20 @@ import java.util.Map;
 @RequestMapping("/api")
 public class ApiController {
 
+    /** 用户服务：注册登录和 token 校验。 */
     private final UserService userService;
+    /** 定序器：给每个写请求发全局递增序号。 */
     private final Sequencer sequencer;
+    /** 交易引擎：处理事件、查资产订单盘口。 */
     private final TradingEngine tradingEngine;
 
+    /**
+     * 创建接口控制器。
+     *
+     * @param userService    用户服务
+     * @param sequencer      定序器
+     * @param tradingEngine  交易引擎
+     */
     public ApiController(UserService userService, Sequencer sequencer,
                          TradingEngine tradingEngine) {
         this.userService = userService;
@@ -52,25 +70,65 @@ public class ApiController {
 
     // ---------- 请求与响应 DTO ----------
 
+    /**
+     * 注册和登录请求体。
+     *
+     * @param email    邮箱
+     * @param password 密码明文（只在请求里出现，服务端只存哈希）
+     */
     public record AuthRequest(String email, String password) {
     }
 
+    /**
+     * 充值请求体。
+     *
+     * @param assetType 资产类型（USD / BTC）
+     * @param amount    充值金额，必须大于 0
+     */
     public record DepositRequest(AssetType assetType, BigDecimal amount) {
     }
 
+    /**
+     * 下单请求体。
+     *
+     * @param direction 买卖方向
+     * @param price     限价价格，必须大于 0
+     * @param quantity  下单数量，必须大于 0
+     */
     public record CreateOrderRequest(Direction direction, BigDecimal price,
                                      BigDecimal quantity) {
     }
 
+    /**
+     * 资产视图：返回给客户端的资产快照。
+     *
+     * @param type      资产类型
+     * @param available 可用余额
+     * @param frozen    冻结余额
+     */
     public record AssetView(AssetType type, BigDecimal available, BigDecimal frozen) {
+        /** 由资产实体转成视图，不暴露内部实体的其他细节。 */
         static AssetView of(AssetEntity asset) {
             return new AssetView(asset.getType(), asset.getAvailable(), asset.getFrozen());
         }
     }
 
+    /**
+     * 订单视图：返回给客户端的订单快照。
+     *
+     * @param orderId           订单 ID
+     * @param userId            下单用户 ID
+     * @param direction         买卖方向
+     * @param price             限价价格
+     * @param quantity          下单总数量
+     * @param unfilledQuantity  剩余未成交数量
+     * @param status            订单状态名
+     * @param createdAt         创建时间（毫秒时间戳）
+     */
     public record OrderView(long orderId, long userId, Direction direction,
                             BigDecimal price, BigDecimal quantity,
                             BigDecimal unfilledQuantity, String status, long createdAt) {
+        /** 由订单实体转成视图。 */
         static OrderView of(OrderEntity order) {
             return new OrderView(order.getOrderId(), order.getUserId(),
                     order.getDirection(), order.getPrice(), order.getQuantity(),
@@ -79,29 +137,63 @@ public class ApiController {
         }
     }
 
+    /**
+     * 成交视图：返回给客户端的一笔成交记录。
+     *
+     * @param takerOrderId 主动吃单的订单 ID
+     * @param makerOrderId 被动挂单的订单 ID
+     * @param price        成交价
+     * @param quantity     成交数量
+     */
     public record MatchView(long takerOrderId, long makerOrderId,
                             BigDecimal price, BigDecimal quantity) {
+        /** 由撮合结果转成视图。 */
         static MatchView of(MatchResult match) {
             return new MatchView(match.takerOrder().getOrderId(),
                     match.makerOrder().getOrderId(), match.price(), match.quantity());
         }
     }
 
+    /**
+     * 下单响应：是否成功、订单快照和本次成交列表。
+     *
+     * @param success 下单是否成功（余额不足为 false）
+     * @param order   创建的订单，失败时为 null
+     * @param matches 本次成交列表，无成交为空列表
+     */
     public record CreateOrderResponse(boolean success, OrderView order,
                                       List<MatchView> matches) {
     }
 
+    /**
+     * 盘口视图：买盘和卖盘排队订单。
+     *
+     * @param buyOrders  买盘订单（出价高、时间早的在前）
+     * @param sellOrders 卖盘订单（要价低、时间早的在前）
+     */
     public record OrderBookView(List<OrderView> buyOrders, List<OrderView> sellOrders) {
     }
 
     // ---------- 注册登录 ----------
 
+    /**
+     * 注册新用户。
+     *
+     * @param request 邮箱和密码
+     * @return 新用户的 userId 和规范化后的邮箱
+     */
     @PostMapping("/register")
     public Map<String, Object> register(@RequestBody AuthRequest request) {
         UserService.User user = userService.register(request.email(), request.password());
         return Map.of("userId", user.id(), "email", user.email());
     }
 
+    /**
+     * 登录：校验邮箱密码，成功返回 token。
+     *
+     * @param request 邮箱和密码
+     * @return 登录凭证 token、userId 和邮箱
+     */
     @PostMapping("/login")
     public UserService.LoginResult login(@RequestBody AuthRequest request) {
         return userService.login(request.email(), request.password());
@@ -109,6 +201,12 @@ public class ApiController {
 
     // ---------- 资产与充值 ----------
 
+    /**
+     * 查询当前登录用户的全部资产（USD、BTC 各一份）。
+     *
+     * @param authorization 请求头 Authorization: Bearer token
+     * @return 资产视图列表
+     */
     @GetMapping("/assets")
     public List<AssetView> assets(@RequestHeader(value = "Authorization", required = false)
                                   String authorization) {
@@ -117,6 +215,13 @@ public class ApiController {
                 .map(AssetView::of).toList();
     }
 
+    /**
+     * 充值：校验参数 → 定序发号 → 引擎处理事件。
+     *
+     * @param authorization 请求头 Authorization: Bearer token
+     * @param request       资产类型和金额
+     * @return 充值后的资产视图列表
+     */
     @PostMapping("/deposit")
     public List<AssetView> deposit(@RequestHeader(value = "Authorization", required = false)
                                    String authorization,
@@ -134,6 +239,13 @@ public class ApiController {
 
     // ---------- 下单撤单 ----------
 
+    /**
+     * 下单：校验参数 → 定序发号 → 引擎处理事件（建单冻结、撮合、清算）。
+     *
+     * @param authorization 请求头 Authorization: Bearer token
+     * @param request       买卖方向、价格、数量
+     * @return 下单结果：是否成功、订单快照、成交列表
+     */
     @PostMapping("/orders")
     public CreateOrderResponse createOrder(
             @RequestHeader(value = "Authorization", required = false) String authorization,
@@ -153,6 +265,13 @@ public class ApiController {
                 result.matches().stream().map(MatchView::of).toList());
     }
 
+    /**
+     * 撤单：只能撤自己的活动订单，成功则解冻剩余资产。
+     *
+     * @param authorization 请求头 Authorization: Bearer token
+     * @param orderId       要撤的订单 ID
+     * @return 订单 ID 和撤单是否成功
+     */
     @PostMapping("/orders/{orderId}/cancel")
     public Map<String, Object> cancelOrder(
             @RequestHeader(value = "Authorization", required = false) String authorization,
@@ -170,6 +289,12 @@ public class ApiController {
         return Map.of("orderId", orderId, "cancelled", cancelled);
     }
 
+    /**
+     * 查询当前登录用户的活动订单。
+     *
+     * @param authorization 请求头 Authorization: Bearer token
+     * @return 活动订单视图列表
+     */
     @GetMapping("/orders")
     public List<OrderView> orders(@RequestHeader(value = "Authorization", required = false)
                                   String authorization) {
@@ -179,6 +304,11 @@ public class ApiController {
 
     // ---------- 盘口（公开） ----------
 
+    /**
+     * 查询盘口：公开接口，不需要登录。
+     *
+     * @return 买盘和卖盘订单列表
+     */
     @GetMapping("/orderbook")
     public OrderBookView orderBook() {
         return new OrderBookView(
@@ -188,7 +318,13 @@ public class ApiController {
 
     // ---------- 工具与异常 ----------
 
-    /** 从 Authorization: Bearer <token> 头解析 userId，无效抛 401。 */
+    /**
+     * 从 Authorization: Bearer &lt;token&gt; 头解析 userId，无效抛 401。
+     *
+     * @param authorization 请求头原值，可为 null
+     * @return 登录用户 ID
+     * @throws UnauthorizedException 缺少 token 或 token 无效
+     */
     private long requireUserId(String authorization) {
         String token = authorization != null && authorization.startsWith("Bearer ")
                 ? authorization.substring("Bearer ".length()) : null;
@@ -199,22 +335,40 @@ public class ApiController {
         return userId;
     }
 
-    /** 金额类参数必须大于 0，非法请求不进定序器。 */
+    /**
+     * 金额类参数必须大于 0，非法请求不进定序器。
+     *
+     * @param value 待校验数值
+     * @param field 字段名，用于错误信息
+     * @throws IllegalArgumentException 数值为 null 或小于等于 0
+     */
     private static void requirePositive(BigDecimal value, String field) {
         if (value == null || value.signum() <= 0) {
             throw new IllegalArgumentException(field + " must be greater than 0");
         }
     }
 
+    /** 未登录或 token 无效时抛出的异常，由全局处理器转成 401。 */
     static class UnauthorizedException extends RuntimeException {
     }
 
+    /**
+     * 处理未授权异常：返回 401 和错误信息。
+     *
+     * @return 401 响应
+     */
     @ExceptionHandler(UnauthorizedException.class)
     public ResponseEntity<Map<String, String>> handleUnauthorized() {
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                 .body(Map.of("error", "unauthorized"));
     }
 
+    /**
+     * 处理参数或业务校验异常：返回 400 和错误信息。
+     *
+     * @param e 异常
+     * @return 400 响应
+     */
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Map<String, String>> handleBadRequest(IllegalArgumentException e) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)

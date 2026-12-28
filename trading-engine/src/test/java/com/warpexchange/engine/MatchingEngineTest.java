@@ -1,33 +1,59 @@
 package com.warpexchange.engine;
 
+// 断言：相等 / 不相等 / 同一实例 / 抛异常 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// 公共模型：买卖方向、订单实体、订单状态
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
 import com.warpexchange.common.OrderStatus;
+// 金额类型
 import java.math.BigDecimal;
+// 列表容器
 import java.util.List;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
+/**
+ * 撮合引擎单元测试：价格优先、时间优先、Taker/Maker 成交价规则、部分成交挂簿和摘单。
+ */
 class MatchingEngineTest {
 
+    /** 自增订单号，保证每个测试内订单 ID 唯一。 */
     private long nextOrderId = 1L;
 
+    /**
+     * 构造一笔测试订单，订单 ID 自增。
+     *
+     * @param sequenceId 定序号（决定同价排队顺序）
+     * @param userId     用户 ID
+     * @param direction  买卖方向
+     * @param price      价格字符串
+     * @param quantity   数量字符串
+     * @return 新订单
+     */
     private OrderEntity order(long sequenceId, long userId, Direction direction,
                               String price, String quantity) {
         return new OrderEntity(nextOrderId++, sequenceId, userId, direction,
                 new BigDecimal(price), new BigDecimal(quantity), sequenceId * 1000L);
     }
 
+    /**
+     * 断言金额相等，用 compareTo 避免 BigDecimal 精度差异。
+     *
+     * @param expected 期望金额字符串
+     * @param actual   实际金额
+     */
     private void assertAmount(String expected, BigDecimal actual) {
         assertEquals(0, new BigDecimal(expected).compareTo(actual),
                 () -> "expected " + expected + " but was " + actual);
     }
 
+    /** 买单 Taker 完全吃掉卖单 Maker：按 Maker 价成交，双方完全成交并清空盘口。 */
     @Test
     void buyTakerShouldFullyMatchRestingSellMakerAtMakerPrice() {
         MatchingEngine engine = new MatchingEngine();
@@ -54,6 +80,7 @@ class MatchingEngineTest {
         assertTrue(engine.getSellBook().isEmpty());
     }
 
+    /** Taker 出价高于 Maker 要价时，成交价仍按 Maker 的挂单价。 */
     @Test
     void tradePriceShouldFollowMakerPriceWhenTakerIsWillingToPayMore() {
         MatchingEngine engine = new MatchingEngine();
@@ -71,6 +98,7 @@ class MatchingEngineTest {
         assertTrue(engine.getBuyBook().isEmpty());
     }
 
+    /** Taker 数量大于 Maker 时，吃完后剩余部分转 Maker 挂进自己的盘口。 */
     @Test
     void takerLargerThanMakerShouldLeaveRemainderRestingInOwnBook() {
         MatchingEngine engine = new MatchingEngine();
@@ -93,6 +121,7 @@ class MatchingEngineTest {
         assertSame(buy, buyBook.get(0));
     }
 
+    /** 大买单从最低卖价开始逐档吃单，价格不够的档位不吃。 */
     @Test
     void takerShouldEatMultipleMakersFromLowestSellPriceUp() {
         MatchingEngine engine = new MatchingEngine();
@@ -135,6 +164,7 @@ class MatchingEngineTest {
         assertTrue(engine.getBuyBook().isEmpty());
     }
 
+    /** 同价订单按定序号从小到大排队和成交（时间优先）。 */
     @Test
     void samePriceOrdersShouldMatchInSequenceIdOrder() {
         MatchingEngine engine = new MatchingEngine();
@@ -172,6 +202,7 @@ class MatchingEngineTest {
         assertSame(s8, left.get(1));
     }
 
+    /** 卖单 Taker 先吃最高买价，成交价按买单 Maker 的出价。 */
     @Test
     void sellTakerShouldMatchHighestBuyPriceFirstAtMakerPrice() {
         MatchingEngine engine = new MatchingEngine();
@@ -215,6 +246,7 @@ class MatchingEngineTest {
         assertTrue(engine.getSellBook().isEmpty());
     }
 
+    /** 价格不交叉时买卖双方都不成交，各自挂进自己的盘口。 */
     @Test
     void ordersWithoutCrossedPriceShouldNotMatchAndRestInOwnBook() {
         MatchingEngine engine = new MatchingEngine();
@@ -236,6 +268,7 @@ class MatchingEngineTest {
         assertEquals(1, engine.getBuyBook().size());
     }
 
+    /** 价格数值相等但 BigDecimal 精度不同（50000.00 与 50000）仍应判为交叉成交。 */
     @Test
     void bigDecimalScaleDifferenceShouldStillCross() {
         MatchingEngine engine = new MatchingEngine();
@@ -253,6 +286,7 @@ class MatchingEngineTest {
         assertEquals(OrderStatus.FULLY_FILLED, sell.getStatus());
     }
 
+    /** 从盘口摘单成功返回 true，订单不在盘口返回 false。 */
     @Test
     void removeFromBookShouldRemoveRestingOrderAndReturnFalseWhenAbsent() {
         MatchingEngine engine = new MatchingEngine();
@@ -276,6 +310,7 @@ class MatchingEngineTest {
         assertFalse(engine.removeFromBook(sell2));
     }
 
+    /** 盘口快照是不可变副本，外部不能修改。 */
     @Test
     void bookSnapshotsShouldBeImmutable() {
         MatchingEngine engine = new MatchingEngine();

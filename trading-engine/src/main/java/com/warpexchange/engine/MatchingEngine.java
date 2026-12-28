@@ -1,13 +1,20 @@
 package com.warpexchange.engine;
 
+// 公共模型：买卖方向、订单实体
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
 
+// 金额类型
 import java.math.BigDecimal;
+// 动态数组列表：收集撮合结果
 import java.util.ArrayList;
+// 比较器：定义订单簿排序规则
 import java.util.Comparator;
+// 列表接口
 import java.util.List;
+// Map 接口：取对手盘队头
 import java.util.Map;
+// 红黑树：订单簿按价格和定序号有序
 import java.util.TreeMap;
 
 /**
@@ -33,7 +40,12 @@ import java.util.TreeMap;
  */
 public class MatchingEngine {
 
-    /** 订单簿排序键：价格 + 定序号。定序号保证同价时先来先成交。 */
+    /**
+     * 订单簿排序键：价格 + 定序号。定序号保证同价时先来先成交。
+     *
+     * @param price      限价价格
+     * @param sequenceId 定序号
+     */
     private record OrderKey(BigDecimal price, long sequenceId) {
     }
 
