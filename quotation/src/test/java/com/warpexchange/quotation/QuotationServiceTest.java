@@ -65,6 +65,7 @@ class QuotationServiceTest {
             assertAmount("60000", kLine.getLow());
             assertAmount("60000", kLine.getClose());
             assertAmount("1.5", kLine.getVolume());
+            assertEquals(1, kLine.getTradeCount());
         }
     }
 
@@ -87,6 +88,7 @@ class QuotationServiceTest {
         assertAmount("59000", kLine.getLow());
         assertAmount("60500", kLine.getClose());
         assertAmount("4.5", kLine.getVolume());
+        assertEquals(4, kLine.getTradeCount());
     }
 
     @Test

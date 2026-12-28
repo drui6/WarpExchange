@@ -3,27 +3,24 @@ package com.warpexchange.quotation;
 import java.math.BigDecimal;
 
 /**
- * K 线：一个时间桶内所有成交聚合出的开、高、低、收和成交量。
+ * 一根 K 线：一个时间桶内所有成交的聚合。
  *
- * <p>桶内第一笔成交决定开盘价，最后一笔决定收盘价，
- * 期间最高、最低价不断刷新，成交量累加。
+ * <p>四个价格：开盘是桶内第一笔成交价，收盘是最后一笔，
+ * 最高最低是桶内极值。成交量是桶内数量总和。
+ * 桶还没结束时 K 线是活的，每来一笔 Tick 就更新，
+ * 这就是看盘时最后一根 K 线跳动的原因。
  */
 public class KLine {
 
-    /** 桶起始时间戳。 */
     private final long startTime;
-    /** 开盘价：桶内第一笔成交价。 */
     private final BigDecimal open;
-    /** 最高价：桶内最高成交价。 */
     private BigDecimal high;
-    /** 最低价：桶内最低成交价。 */
     private BigDecimal low;
-    /** 收盘价：桶内最新成交价。 */
     private BigDecimal close;
-    /** 成交量：桶内成交量之和。 */
     private BigDecimal volume;
+    private long tradeCount;
 
-    /** 用桶内第一笔成交创建 K 线：开高低收都是它，成交量就是它。 */
+    /** 第一笔 Tick 落桶时建 K 线，四个价格都是它。 */
     public KLine(long startTime, BigDecimal price, BigDecimal quantity) {
         this.startTime = startTime;
         this.open = price;
@@ -31,9 +28,10 @@ public class KLine {
         this.low = price;
         this.close = price;
         this.volume = quantity;
+        this.tradeCount = 1;
     }
 
-    /** 用新成交更新 K 线：刷新最高最低收盘，累加成交量。 */
+    /** 后续 Tick 更新：刷新高低收盘，累加成交量。开盘价永不改变。 */
     public void update(BigDecimal price, BigDecimal quantity) {
         if (price.compareTo(high) > 0) {
             high = price;
@@ -43,6 +41,7 @@ public class KLine {
         }
         close = price;
         volume = volume.add(quantity);
+        tradeCount++;
     }
 
     public long getStartTime() {
@@ -67,5 +66,9 @@ public class KLine {
 
     public BigDecimal getVolume() {
         return volume;
+    }
+
+    public long getTradeCount() {
+        return tradeCount;
     }
 }
