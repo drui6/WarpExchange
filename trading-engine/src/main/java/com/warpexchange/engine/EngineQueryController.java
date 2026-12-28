@@ -104,7 +104,7 @@ public class EngineQueryController {
      */
     @GetMapping("/assets/{userId}")
     public List<AssetView> assets(@PathVariable long userId) {
-        return engineState.engine().getAssets(userId).stream()
+        return engineState.engine().getAssets(userId).values().stream()
                 .map(asset -> new AssetView(asset.getType().name(),
                         fmt(asset.getAvailable()), fmt(asset.getFrozen())))
                 .toList();
