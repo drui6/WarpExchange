@@ -1,0 +1,65 @@
+package com.warpexchange.quotation;
+
+import java.math.BigDecimal;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * 行情服务：接收成交 Tick，聚合成四种周期的 K 线。
+ *
+ * <p>一笔 Tick 同时喂四个周期，各进各的桶。
+ * 每种周期用 TreeMap 按桶起始时间排序存 K 线，
+ * 取最近 N 根就是取尾部 N 条。
+ *
+ * <p>当前内存版，重启丢失。Redis 装好后 K 线写入 Redis，
+ * API 查行情、推送系统推行情都从 Redis 读，
+ * 行情服务重启时从历史成交重建。
+ */
+public class QuotationService {
+
+    /** 成交 Tick：一笔成交的价格、数量和时间。 */
+    public record Tick(BigDecimal price, BigDecimal quantity, long createdAt) {
+    }
+
+    /** 周期 →（桶起始时间 → K 线）。 */
+    private final Map<KLineInterval, TreeMap<Long, KLine>> kLinesByInterval =
+            new EnumMap<>(KLineInterval.class);
+
+    /** 最新成交价，没成交过为 null。 */
+    private BigDecimal lastPrice;
+
+    public QuotationService() {
+        for (KLineInterval interval : KLineInterval.values()) {
+            kLinesByInterval.put(interval, new TreeMap<>());
+        }
+    }
+
+    /** 接收一笔成交，更新四种周期 K 线和最新价。 */
+    public synchronized void onTick(Tick tick) {
+        lastPrice = tick.price();
+        for (KLineInterval interval : KLineInterval.values()) {
+            long bucket = interval.bucketStart(tick.createdAt());
+            TreeMap<Long, KLine> kLines = kLinesByInterval.get(interval);
+            KLine kLine = kLines.get(bucket);
+            if (kLine == null) {
+                kLines.put(bucket, new KLine(bucket, tick.price(), tick.quantity()));
+            } else {
+                kLine.update(tick.price(), tick.quantity());
+            }
+        }
+    }
+
+    /** 取某周期最近 limit 根 K 线，按时间从旧到新。 */
+    public synchronized List<KLine> getKLines(KLineInterval interval, int limit) {
+        List<KLine> all = List.copyOf(kLinesByInterval.get(interval).values());
+        int from = Math.max(0, all.size() - limit);
+        return all.subList(from, all.size());
+    }
+
+    /** 最新成交价。 */
+    public synchronized BigDecimal getLastPrice() {
+        return lastPrice;
+    }
+}
