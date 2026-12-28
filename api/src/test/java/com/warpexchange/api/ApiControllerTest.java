@@ -65,7 +65,7 @@ class ApiControllerTest {
     /** 每个测试前重建控制器和依赖，并注册 alice、bob 两个用户拿到 token。 */
     @BeforeEach
     void setUp() throws Exception {
-        userService = new UserService();
+        userService = new UserService(TestDatabase.newJdbcTemplate());
         sequencer = new Sequencer();
         engine = new TradingEngine();
         quotationService = new QuotationService();

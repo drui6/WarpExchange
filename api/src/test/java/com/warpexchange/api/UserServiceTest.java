@@ -23,14 +23,23 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 用户服务单元测试：注册校验、密码哈希、登录发 token、登出与并发注册。
+ * 用户服务测试：注册校验、密码哈希、登录发 token、登出、并发注册与落库重启不丢。
  */
 class UserServiceTest {
+
+    /**
+     * 创建一个连到独立内存库的用户服务，每个测试一份互不干扰的数据。
+     *
+     * @return 用户服务实例
+     */
+    private static UserService newService() {
+        return new UserService(TestDatabase.newJdbcTemplate());
+    }
 
     /** 注册：邮箱去空格转小写、只存 BCrypt 哈希、用户 ID 从 2 开始分配。 */
     @Test
     void registerShouldNormalizeEmailHashPasswordAndAssignIdsFromTwo() {
-        UserService service = new UserService();
+        UserService service = newService();
 
         User alice = service.register("  Alice@Example.COM  ", "secret123");
         User bob = service.register("bob@example.com", "another123");
@@ -52,7 +61,7 @@ class UserServiceTest {
     /** 注册拒绝 null、空串和格式非法的邮箱。 */
     @Test
     void registerShouldRejectInvalidEmail() {
-        UserService service = new UserService();
+        UserService service = newService();
 
         assertThrows(IllegalArgumentException.class, () -> service.register(null, "secret123"));
         assertThrows(IllegalArgumentException.class, () -> service.register("", "secret123"));
@@ -65,7 +74,7 @@ class UserServiceTest {
     /** 注册拒绝不足 6 位或为 null 的密码。 */
     @Test
     void registerShouldRejectShortOrNullPassword() {
-        UserService service = new UserService();
+        UserService service = newService();
 
         assertThrows(IllegalArgumentException.class,
                 () -> service.register("a@b.com", "12345"));
@@ -76,7 +85,7 @@ class UserServiceTest {
     /** 重复邮箱（不区分大小写）注册失败，提示 email already registered。 */
     @Test
     void registerDuplicateEmailShouldFailRegardlessOfCase() {
-        UserService service = new UserService();
+        UserService service = newService();
         service.register("alice@example.com", "secret123");
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
@@ -87,7 +96,7 @@ class UserServiceTest {
     /** 登录成功返回非空 token，token 能换回对应用户 ID。 */
     @Test
     void loginShouldReturnTokenThatAuthenticatesToUserId() {
-        UserService service = new UserService();
+        UserService service = newService();
         User user = service.register("alice@example.com", "secret123");
 
         LoginResult login = service.login("Alice@Example.com", "secret123");
@@ -102,7 +111,7 @@ class UserServiceTest {
     /** 密码错误和邮箱不存在返回同样的错误，不泄露邮箱是否注册过。 */
     @Test
     void loginShouldNotRevealWhetherEmailExists() {
-        UserService service = new UserService();
+        UserService service = newService();
         service.register("alice@example.com", "secret123");
 
         IllegalArgumentException wrongPassword = assertThrows(IllegalArgumentException.class,
@@ -121,7 +130,7 @@ class UserServiceTest {
     /** 两次登录发独立 token，登出只注销当前 token，不影响另一个。 */
     @Test
     void logoutShouldInvalidateTokenOnly() {
-        UserService service = new UserService();
+        UserService service = newService();
         service.register("alice@example.com", "secret123");
         LoginResult first = service.login("alice@example.com", "secret123");
         LoginResult second = service.login("alice@example.com", "secret123");
@@ -137,7 +146,7 @@ class UserServiceTest {
     /** 未知 token 和 null 都返回 null，登出无效 token 不抛异常。 */
     @Test
     void authenticateShouldReturnNullForUnknownOrNullToken() {
-        UserService service = new UserService();
+        UserService service = newService();
         service.register("alice@example.com", "secret123");
         service.login("alice@example.com", "secret123");
 
@@ -151,7 +160,7 @@ class UserServiceTest {
     /** 多线程并发注册同一邮箱：只有一个成功，其余全部抛重复注册异常。 */
     @Test
     void concurrentRegistrationWithSameEmailShouldLetOnlyOneSucceed() throws Exception {
-        UserService service = new UserService();
+        UserService service = newService();
         int threads = 4;
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch start = new CountDownLatch(1);
@@ -183,5 +192,26 @@ class UserServiceTest {
         LoginResult login = service.login("same@example.com", "secret123");
         // 并发下失败注册也会消耗一个 ID，这里只保证拿到的是有效用户编号
         assertTrue(login.userId() >= 2);
+    }
+
+    /** 用户档案落库：新建一个 UserService（模拟重启）后仍能登录，但旧内存 token 失效。 */
+    @Test
+    void userShouldPersistAcrossRestartButSessionShouldNot() {
+        var jdbcTemplate = TestDatabase.newJdbcTemplate();
+        UserService beforeRestart = new UserService(jdbcTemplate);
+        User registered = beforeRestart.register("alice@example.com", "secret123");
+        LoginResult oldLogin = beforeRestart.login("alice@example.com", "secret123");
+
+        // 新建服务实例相当于进程重启：数据库还在，内存里的 token 表清空
+        UserService afterRestart = new UserService(jdbcTemplate);
+
+        assertNull(afterRestart.authenticate(oldLogin.token()));
+        LoginResult newLogin = afterRestart.login("alice@example.com", "secret123");
+        assertEquals(registered.id(), newLogin.userId());
+        assertEquals("alice@example.com", newLogin.email());
+        assertEquals(registered.id(), afterRestart.authenticate(newLogin.token()));
+        // 重复注册仍然被数据库唯一索引拦住
+        assertThrows(IllegalArgumentException.class,
+                () -> afterRestart.register("alice@example.com", "secret123"));
     }
 }

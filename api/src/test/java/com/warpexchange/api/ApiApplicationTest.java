@@ -35,19 +35,22 @@ class ApiApplicationTest {
     @Value("${server.port}")
     private int serverPort;
 
-    /** 定序器、交易引擎和行情服务应作为单例 Bean 存在于上下文中。 */
+    /** 定序器、交易引擎、行情服务和用户服务应作为单例 Bean 存在于上下文中。 */
     @Test
     void contextShouldExposeSequencerAndEngineAsSingletons() {
         Sequencer sequencer = context.getBean(Sequencer.class);
         TradingEngine engine = context.getBean(TradingEngine.class);
         QuotationService quotationService = context.getBean(QuotationService.class);
+        UserService userService = context.getBean(UserService.class);
 
         assertNotNull(sequencer);
         assertNotNull(engine);
         assertNotNull(quotationService);
+        assertNotNull(userService);
         assertSame(sequencer, context.getBean(Sequencer.class));
         assertSame(engine, context.getBean(TradingEngine.class));
         assertSame(quotationService, context.getBean(QuotationService.class));
+        assertSame(userService, context.getBean(UserService.class));
     }
 
     /** application.yml 中的应用名和端口配置正确。 */

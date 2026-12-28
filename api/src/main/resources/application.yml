@@ -1,6 +1,16 @@
+# API 服务配置
 spring:
   application:
     name: warp-api
+  # 数据源：连接本机 MySQL 8.4 绿色版（端口 3307）
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3307/warp_exchange?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: warp
+    password: warp123456
+  # 启动时自动执行 schema.sql 建表（CREATE TABLE IF NOT EXISTS 可重复执行）
+  sql:
+    init:
+      mode: always
 
 server:
   port: 8081
