@@ -60,7 +60,8 @@
     <canvas id="kline" width="520" height="220"></canvas>
     <div>
       周期
-      <select id="interval" onchange="refreshMarket()">
+      <!-- 周期切换：快照里四个周期都有，直接从本地快照重绘，不再请求接口 -->
+      <select id="interval" onchange="if (lastSnapshot) renderSnapshot(lastSnapshot)">
         <option>SECOND</option><option selected>MINUTE</option>
         <option>HOUR</option><option>DAY</option>
       </select>
@@ -275,7 +276,7 @@ async function refreshMarket() {
   } catch (e) { /* API 未启动时静默，下一轮再试 */ }
 }
 
-/** 刷新整页：根据登录态切换账户区显示，并拉取资产、订单和行情。 */
+/** 刷新整页：根据登录态切换账户区显示，并拉取资产、订单（行情走 WebSocket 推送，不再轮询）。 */
 async function refreshAll() {
   document.getElementById("authBox").style.display = token ? "none" : "block";
   document.getElementById("userBox").style.display = token ? "block" : "none";
@@ -286,10 +287,31 @@ async function refreshAll() {
       renderOrders(await call("/orders"));
     } catch (e) { msg("登录已失效，请重新登录"); logout(); return; }
   }
-  refreshMarket();
 }
 
-// 页面加载时渲染一次，之后每 2 秒轮询刷新
+// ---------- WebSocket 行情推送 ----------
+/** 最近一次收到的行情快照：切换周期时直接从它本地重绘，不用再请求接口。 */
+let lastSnapshot = null;
+/**
+ * 用行情快照刷新最新价、盘口和当前周期 K 线。
+ * @param {{lastPrice:string, buyOrders:Array, sellOrders:Array, klines:Object}} snapshot 行情快照
+ */
+function renderSnapshot(snapshot) {
+  lastSnapshot = snapshot;
+  document.getElementById("lastPrice").textContent = snapshot.lastPrice || "-";
+  renderBook({ buyOrders: snapshot.buyOrders, sellOrders: snapshot.sellOrders });
+  const interval = document.getElementById("interval").value;
+  drawKLines(snapshot.klines[interval] || []);
+}
+/** 建立行情 WebSocket 长连接；收到快照就渲染，断线 3 秒后自动重连。 */
+function connectWs() {
+  const ws = new WebSocket("ws://localhost:8081/ws/market");
+  ws.onmessage = event => renderSnapshot(JSON.parse(event.data));
+  ws.onclose = () => setTimeout(connectWs, 3000);
+  ws.onerror = () => ws.close();
+}
+// 页面加载时先连推送（行情靠推送更新），资产和我的订单仍每 2 秒轮询
+connectWs();
 refreshAll();
 setInterval(refreshAll, 2000);
 </script>

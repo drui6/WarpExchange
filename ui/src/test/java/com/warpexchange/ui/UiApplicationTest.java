@@ -10,8 +10,9 @@ import org.springframework.core.io.ClassPathResource;
 // 字符集：读取静态页面时指定 UTF-8，避免中文乱码
 import java.nio.charset.StandardCharsets;
 
-// 断言：相等 / 为真
+// 断言：相等 / 为真 / 为假
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -35,7 +36,7 @@ class UiApplicationTest {
         assertEquals(8080, serverPort);
     }
 
-    /** 静态交易页面 index.html 存在且指向 API 8081 地址。 */
+    /** 静态交易页面 index.html 存在，指向 API 8081 和行情 WebSocket，行情不再走 HTTP 轮询。 */
     @Test
     void staticIndexHtmlShouldBePackaged() throws Exception {
         ClassPathResource page = new ClassPathResource("static/index.html");
@@ -43,5 +44,9 @@ class UiApplicationTest {
         String html = page.getContentAsString(StandardCharsets.UTF_8);
         assertTrue(html.contains("Warp Exchange"));
         assertTrue(html.contains("http://localhost:8081/api"));
+        // 行情改走 WebSocket 推送：连接地址、周期切换本地重绘、refreshAll 里不再调 refreshMarket
+        assertTrue(html.contains("ws://localhost:8081/ws/market"));
+        assertTrue(html.contains("if (lastSnapshot) renderSnapshot(lastSnapshot)"));
+        assertFalse(html.contains("refreshMarket();"));
     }
 }
