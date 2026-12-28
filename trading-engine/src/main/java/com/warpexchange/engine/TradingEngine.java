@@ -4,6 +4,7 @@ import com.warpexchange.common.AssetEntity;
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
+import com.warpexchange.common.event.SequencedEvent;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -26,6 +27,9 @@ public class TradingEngine {
     private final MatchingEngine matchingEngine = new MatchingEngine();
     private final ClearingService clearingService =
             new ClearingService(assetService, orderService, matchingEngine);
+
+    /** 已处理的最大事件序号，0 表示还没处理过。去重和查漏都靠它。 */
+    private long lastProcessedSequenceId;
 
     /** 下单结果：订单为 null 表示余额不足下单失败；matches 是本次撮合成交列表。 */
     public record CreateOrderResult(OrderEntity order, List<MatchResult> matches) {
@@ -95,6 +99,74 @@ public class TradingEngine {
     /** 卖盘盘口（排队顺序）。 */
     public List<OrderEntity> getSellBook() {
         return matchingEngine.getSellBook();
+    }
+
+    /** 事件处理结果状态。 */
+    public enum ProcessStatus {
+        /** 正常处理完成。 */
+        PROCESSED,
+        /** 重复事件，已处理过，直接丢弃。 */
+        DUPLICATE,
+        /** 发现丢事件，previousId 对不上，暂停处理等补齐。 */
+        GAP
+    }
+
+    /**
+     * 事件处理结果。
+     *
+     * @param status      处理状态
+     * @param orderResult 下单事件的结果，其他事件为 null
+     * @param matches     本次撮合成交列表，无成交为空列表
+     */
+    public record ProcessResult(ProcessStatus status, CreateOrderResult orderResult,
+                                List<MatchResult> matches) {
+    }
+
+    /**
+     * 处理一个定序事件：先去重查漏，再按类型分发。
+     *
+     * <p>消息中间件是至少一次投递，重复和丢失都可能发生：
+     * <ul>
+     *   <li>sequenceId 小于等于已处理最大值 → 重复，丢弃。
+     *       充值重复处理会多给钱，去重是保命的；</li>
+     *   <li>previousId 不等于已处理最大值 → 中间丢了事件，
+     *       返回 GAP 不处理，调用方去数据库补齐缺失事件后重试。</li>
+     * </ul>
+     * 两道检查都过，才真正改变引擎状态，最后推进已处理序号。
+     */
+    public synchronized ProcessResult processEvent(SequencedEvent event) {
+        if (event.sequenceId() <= lastProcessedSequenceId) {
+            return new ProcessResult(ProcessStatus.DUPLICATE, null, List.of());
+        }
+        if (event.previousId() != lastProcessedSequenceId) {
+            return new ProcessResult(ProcessStatus.GAP, null, List.of());
+        }
+        ProcessResult result = switch (event.type()) {
+            case DEPOSIT -> {
+                deposit(event.userId(), event.assetType(), event.amount());
+                yield new ProcessResult(ProcessStatus.PROCESSED, null, List.of());
+            }
+            case CREATE_ORDER -> {
+                CreateOrderResult orderResult = createOrder(
+                        event.sequenceId(), event.orderId(), event.userId(),
+                        event.direction(), event.price(), event.quantity(),
+                        event.createdAt());
+                yield new ProcessResult(ProcessStatus.PROCESSED, orderResult,
+                        orderResult.matches());
+            }
+            case CANCEL_ORDER -> {
+                cancelOrder(event.userId(), event.orderId());
+                yield new ProcessResult(ProcessStatus.PROCESSED, null, List.of());
+            }
+        };
+        // 处理成功才推进序号，失败抛异常时序号不动，事件可以重试
+        lastProcessedSequenceId = event.sequenceId();
+        return result;
+    }
+
+    /** 已处理的最大事件序号，供监控和恢复核对。 */
+    public synchronized long getLastProcessedSequenceId() {
+        return lastProcessedSequenceId;
     }
 
     /** 对账：每种资产全系统总和为零返回 true。 */
