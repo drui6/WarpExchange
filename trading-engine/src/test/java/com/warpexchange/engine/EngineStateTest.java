@@ -77,7 +77,7 @@ class EngineStateTest {
     @Test
     void shouldReplayAllEventsOnConstruction() {
         insert(SequencedEvent.deposit(1, 0, 1000L, 2, AssetType.USD,
-                new BigDecimal("61000")));
+                new BigDecimal("100000")));
         insert(SequencedEvent.deposit(2, 1, 1001L, 3, AssetType.BTC,
                 new BigDecimal("1")));
         insert(SequencedEvent.createOrder(3, 2, 1002L, 3, Direction.SELL,
@@ -93,11 +93,11 @@ class EngineStateTest {
 
         assertEquals(5, engine.getLastProcessedSequenceId());
         assertTrue(engine.checkTotalZero());
-        // 买家花 60000 买到 1 BTC，剩余 1000 USD 冻结 25000 挂 50000×0.5
+        // 买家充 100000，花 60000 买到 1 BTC，剩 40000 中冻结 25000 挂 50000×0.5
         AssetEntity buyerUsd = engine.getAssets(2).get(AssetType.USD);
         AssetEntity buyerBtc = engine.getAssets(2).get(AssetType.BTC);
         assertNotNull(buyerUsd);
-        assertEquals(0, new BigDecimal("1000").compareTo(buyerUsd.getAvailable()));
+        assertEquals(0, new BigDecimal("15000").compareTo(buyerUsd.getAvailable()));
         assertEquals(0, new BigDecimal("25000").compareTo(buyerUsd.getFrozen()));
         assertEquals(0, new BigDecimal("1").compareTo(buyerBtc.getAvailable()));
         assertEquals(1, engine.getBuyBook().size());
