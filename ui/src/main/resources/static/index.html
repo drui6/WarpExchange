@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Warp Exchange · BTC/USD</title>
+<style>
+  /* 页面整体：深色主题、基础排版 */
+  body { font-family: system-ui, sans-serif; margin: 20px; background: #0d1117; color: #e6edf3; }
+  h1 { font-size: 20px; }
+  /* 卡片布局：横向排列，窄屏自动换行 */
+  .row { display: flex; gap: 16px; flex-wrap: wrap; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 16px; min-width: 280px; }
+  /* 表单控件：输入框、下拉框、按钮统一样式 */
+  input, select, button { padding: 6px 10px; margin: 4px 2px; border-radius: 6px; border: 1px solid #30363d; background: #0d1117; color: #e6edf3; }
+  button { cursor: pointer; background: #21262d; }
+  /* 买（绿）卖（红）按钮：与页面 K 线涨绿跌红保持一致 */
+  button.buy { background: #1a7f37; color: #fff; }
+  button.sell { background: #cf222e; color: #fff; }
+  /* 表格：盘口、资产、订单共用 */
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  td, th { padding: 3px 8px; text-align: right; }
+  /* 盘口颜色：卖盘红、买盘绿 */
+  .ask { color: #f85149; } .bid { color: #3fb950; }
+  /* 操作提示信息与最新价 */
+  #msg { color: #d29922; min-height: 20px; }
+  #lastPrice { font-size: 28px; font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Warp Exchange · BTC/USD</h1>
+<!-- 全局提示区：显示注册/登录/下单/撤单结果 -->
+<div id="msg"></div>
+
+<div class="row">
+  <!-- 账户卡片：未登录显示注册登录表单，已登录显示用户信息、资产、充值 -->
+  <div class="card">
+    <h3>账户</h3>
+    <div id="authBox">
+      <input id="email" placeholder="邮箱"><br>
+      <input id="password" type="password" placeholder="密码"><br>
+      <button onclick="register()">注册</button>
+      <button onclick="login()">登录</button>
+    </div>
+    <div id="userBox" style="display:none">
+      <div id="userInfo"></div>
+      <button onclick="logout()">登出</button>
+      <h4>资产</h4>
+      <table id="assets"></table>
+      <h4>充值</h4>
+      <select id="depType"><option>USD</option><option>BTC</option></select>
+      <input id="depAmount" type="number" placeholder="金额">
+      <button onclick="deposit()">充值</button>
+    </div>
+  </div>
+
+  <!-- 行情卡片：最新成交价 + K 线图 + 周期切换 -->
+  <div class="card">
+    <h3>最新价</h3>
+    <div id="lastPrice">-</div>
+    <canvas id="kline" width="520" height="220"></canvas>
+    <div>
+      周期
+      <select id="interval" onchange="refreshMarket()">
+        <option>SECOND</option><option selected>MINUTE</option>
+        <option>HOUR</option><option>DAY</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- 盘口卡片：上半卖盘（高价在上）、下半买盘（高价在上） -->
+  <div class="card">
+    <h3>盘口</h3>
+    <table id="asks"></table>
+    <hr>
+    <table id="bids"></table>
+  </div>
+
+  <!-- 下单卡片：限价买卖 + 我的活动订单（可撤单） -->
+  <div class="card">
+    <h3>下单</h3>
+    价格 <input id="price" type="number" placeholder="USD"><br>
+    数量 <input id="quantity" type="number" placeholder="BTC"><br>
+    <button class="buy" onclick="placeOrder('BUY')">买入</button>
+    <button class="sell" onclick="placeOrder('SELL')">卖出</button>
+    <h4>我的活动订单</h4>
+    <table id="myOrders"></table>
+  </div>
+</div>
+
+<script>
+// API 基地址：页面跑在 8080，接口在 8081，靠服务端 CORS 放行
+const API = "http://localhost:8081/api";
+// 登录态：token 用于 Authorization 头，email 仅用于页面显示，存 localStorage 刷新不丢
+let token = localStorage.getItem("warpToken");
+let email = localStorage.getItem("warpEmail");
+
+/**
+ * 在页面顶部提示区显示一条消息。
+ * @param {string} text 提示文本
+ */
+function msg(text) { document.getElementById("msg").textContent = text; }
+
+/**
+ * 统一请求封装：拼 URL、带 token、解析 JSON，非 2xx 抛错。
+ * @param {string} path 接口路径（相对 /api）
+ * @param {string} method HTTP 方法，默认 GET
+ * @param {object|null} body 请求体对象，可为 null
+ * @returns {Promise<object>} 解析后的响应数据
+ */
+async function call(path, method = "GET", body = null) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers.Authorization = "Bearer " + token;
+  const res = await fetch(API + path, {
+    method, headers, body: body ? JSON.stringify(body) : null
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
+  return data;
+}
+
+/** 注册：调用注册接口，成功后提示去登录（不自动登录）。 */
+async function register() {
+  try {
+    await call("/register", "POST", {
+      email: document.getElementById("email").value,
+      password: document.getElementById("password").value
+    });
+    msg("注册成功，请登录");
+  } catch (e) { msg("注册失败：" + e.message); }
+}
+
+/** 登录：保存 token 和邮箱到 localStorage，刷新页面数据。 */
+async function login() {
+  try {
+    const data = await call("/login", "POST", {
+      email: document.getElementById("email").value,
+      password: document.getElementById("password").value
+    });
+    token = data.token; email = data.email;
+    localStorage.setItem("warpToken", token);
+    localStorage.setItem("warpEmail", email);
+    msg("登录成功");
+    refreshAll();
+  } catch (e) { msg("登录失败：" + e.message); }
+}
+
+/** 登出：清空本地登录态并刷新页面（当前无服务端登出接口）。 */
+function logout() {
+  token = null; email = null;
+  localStorage.removeItem("warpToken");
+  localStorage.removeItem("warpEmail");
+  refreshAll();
+}
+
+/** 充值：按所选资产类型和金额调用充值接口。 */
+async function deposit() {
+  try {
+    await call("/deposit", "POST", {
+      assetType: document.getElementById("depType").value,
+      amount: Number(document.getElementById("depAmount").value)
+    });
+    msg("充值成功");
+    refreshAll();
+  } catch (e) { msg("充值失败：" + e.message); }
+}
+
+/**
+ * 下单：提交限价单，根据返回提示成交/挂单/余额不足。
+ * @param {string} direction 买卖方向 BUY / SELL
+ */
+async function placeOrder(direction) {
+  try {
+    const data = await call("/orders", "POST", {
+      direction,
+      price: Number(document.getElementById("price").value),
+      quantity: Number(document.getElementById("quantity").value)
+    });
+    if (!data.success) msg("下单失败：余额不足");
+    else if (data.matches.length) msg("成交 " + data.matches.length + " 笔，价 " + data.matches[0].price);
+    else msg("挂单成功，等待成交");
+    refreshAll();
+  } catch (e) { msg("下单失败：" + e.message); }
+}
+
+/**
+ * 撤单：按订单号撤销自己的活动订单。
+ * @param {number} orderId 订单号
+ */
+async function cancelOrder(orderId) {
+  try {
+    const data = await call("/orders/" + orderId + "/cancel", "POST");
+    msg(data.cancelled ? "撤单成功" : "撤单失败：订单不存在或已成交");
+    refreshAll();
+  } catch (e) { msg("撤单失败：" + e.message); }
+}
+
+/**
+ * 渲染资产表格（USD / BTC 的可用与冻结）。
+ * @param {Array<{type:string, available:number, frozen:number}>} assets 资产列表
+ */
+function renderAssets(assets) {
+  document.getElementById("assets").innerHTML =
+    "<tr><th>资产</th><th>可用</th><th>冻结</th></tr>" +
+    assets.map(a => `<tr><td>${a.type}</td><td>${a.available}</td><td>${a.frozen}</td></tr>`).join("");
+}
+
+/**
+ * 渲染我的活动订单表格，每行带撤单按钮。
+ * @param {Array<{orderId:number, direction:string, price:number, unfilledQuantity:number}>} orders 活动订单列表
+ */
+function renderOrders(orders) {
+  document.getElementById("myOrders").innerHTML =
+    "<tr><th>单号</th><th>方向</th><th>价格</th><th>未成交</th><th></th></tr>" +
+    orders.map(o => `<tr><td>${o.orderId}</td><td>${o.direction}</td><td>${o.price}</td>
+      <td>${o.unfilledQuantity}</td>
+      <td><button onclick="cancelOrder(${o.orderId})">撤单</button></td></tr>`).join("");
+}
+
+/**
+ * 渲染盘口：卖盘倒序让最高卖价在最上面，买盘按出价从高到低。
+ * @param {{buyOrders:Array, sellOrders:Array}} book 盘口数据
+ */
+function renderBook(book) {
+  const row = (o, cls) => `<tr class="${cls}"><td>${o.price}</td><td>${o.unfilledQuantity}</td></tr>`;
+  document.getElementById("asks").innerHTML =
+    [...book.sellOrders].reverse().map(o => row(o, "ask")).join("");
+  document.getElementById("bids").innerHTML =
+    book.buyOrders.map(o => row(o, "bid")).join("");
+}
+
+/**
+ * 在 canvas 上画 K 线：影线 + 实体，涨绿跌红，无数据时显示提示。
+ * @param {Array<{open:number, high:number, low:number, close:number}>} klines K 线列表（从旧到新）
+ */
+function drawKLines(klines) {
+  const canvas = document.getElementById("kline");
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!klines.length) {
+    ctx.fillStyle = "#8b949e";
+    ctx.fillText("暂无成交", 20, 30);
+    return;
+  }
+  const highs = klines.map(k => Number(k.high));
+  const lows = klines.map(k => Number(k.low));
+  let max = Math.max(...highs), min = Math.min(...lows);
+  if (max === min) { max += 1; min -= 1; }
+  // 价格到画布 y 坐标的映射（价格越高 y 越小）
+  const y = price => 10 + (max - price) / (max - min) * (canvas.height - 20);
+  const w = canvas.width / Math.max(klines.length, 20);
+  klines.forEach((k, i) => {
+    const x = i * w + w / 2;
+    const up = Number(k.close) >= Number(k.open);
+    ctx.strokeStyle = ctx.fillStyle = up ? "#3fb950" : "#f85149";
+    // 影线：最高价到最低价
+    ctx.beginPath();
+    ctx.moveTo(x, y(Number(k.high)));
+    ctx.lineTo(x, y(Number(k.low)));
+    ctx.stroke();
+    // 实体：开盘价到收盘价
+    const top = y(Math.max(Number(k.open), Number(k.close)));
+    const bottom = y(Math.min(Number(k.open), Number(k.close)));
+    ctx.fillRect(x - w * 0.3, top, w * 0.6, Math.max(bottom - top, 1));
+  });
+}
+
+/** 刷新行情区：最新价、盘口和当前周期的 K 线。 */
+async function refreshMarket() {
+  try {
+    const ticker = await call("/ticker");
+    document.getElementById("lastPrice").textContent = ticker.lastPrice || "-";
+    renderBook(await call("/orderbook"));
+    const interval = document.getElementById("interval").value;
+    drawKLines(await call("/klines?interval=" + interval + "&limit=60"));
+  } catch (e) { /* API 未启动时静默，下一轮再试 */ }
+}
+
+/** 刷新整页：根据登录态切换账户区显示，并拉取资产、订单和行情。 */
+async function refreshAll() {
+  document.getElementById("authBox").style.display = token ? "none" : "block";
+  document.getElementById("userBox").style.display = token ? "block" : "none";
+  if (token) {
+    document.getElementById("userInfo").textContent = email;
+    try {
+      renderAssets(await call("/assets"));
+      renderOrders(await call("/orders"));
+    } catch (e) { msg("登录已失效，请重新登录"); logout(); return; }
+  }
+  refreshMarket();
+}
+
+// 页面加载时渲染一次，之后每 2 秒轮询刷新
+refreshAll();
+setInterval(refreshAll, 2000);
+</script>
+</body>
+</html>
