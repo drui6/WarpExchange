@@ -6,7 +6,7 @@ import com.warpexchange.engine.AssetService.TransferType;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
-import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -110,10 +110,10 @@ class AssetServiceTest {
         assertSame(usd, service.getAsset(2, AssetType.USD));
         assertNotSame(usd, service.getAsset(2, AssetType.BTC));
 
-        List<AssetEntity> all = service.getAssets(3);
+        Map<AssetType, AssetEntity> all = service.getAssets(3);
         assertEquals(2, all.size());
-        assertEquals(AssetType.USD, all.get(0).getType());
-        assertEquals(AssetType.BTC, all.get(1).getType());
+        assertSame(service.getAsset(3, AssetType.USD), all.get(AssetType.USD));
+        assertSame(service.getAsset(3, AssetType.BTC), all.get(AssetType.BTC));
         assertTrue(service.checkTotalZero());
     }
 

@@ -5,7 +5,6 @@ import com.warpexchange.common.AssetType;
 
 import java.math.BigDecimal;
 import java.util.EnumMap;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -51,9 +50,16 @@ public class AssetService {
                 .computeIfAbsent(type, t -> new AssetEntity(userId, t));
     }
 
-    /** 取某个用户的全部资产（USD 和 BTC 两份）。 */
-    public List<AssetEntity> getAssets(long userId) {
-        return List.of(getAsset(userId, AssetType.USD), getAsset(userId, AssetType.BTC));
+    /**
+     * 取某个用户的全部资产（USD 和 BTC 两份），按资产类型索引。
+     * 返回的是拷贝，外部改这个 Map 不会影响内部账本。
+     */
+    public Map<AssetType, AssetEntity> getAssets(long userId) {
+        Map<AssetType, AssetEntity> result = new EnumMap<>(AssetType.class);
+        for (AssetType type : AssetType.values()) {
+            result.put(type, getAsset(userId, type));
+        }
+        return result;
     }
 
     /**
