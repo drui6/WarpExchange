@@ -17,10 +17,10 @@ xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/x
 <artifactId>warp-common</artifactId>
 <version>${project.version}</version>
 </dependency>
-<!-- Spring Boot 基础：独立进程启动、自动配置 -->
+<!-- Spring Boot Web：独立进程启动、自动配置与内部查询接口 -->
 <dependency>
 <groupId>org.springframework.boot</groupId>
-<artifactId>spring-boot-starter</artifactId>
+<artifactId>spring-boot-starter-web</artifactId>
 </dependency>
 <!-- JDBC 支持：JdbcTemplate 读取事件表做启动重放 -->
 <dependency>
