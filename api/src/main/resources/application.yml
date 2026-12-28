@@ -6,7 +6,7 @@ spring:
   datasource:
     url: jdbc:mysql://127.0.0.1:3307/warp_exchange?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
     username: warp
-    password: warp123456
+    password: dowy674238
   # 启动时自动执行 schema.sql 建表（CREATE TABLE IF NOT EXISTS 可重复执行）
   sql:
     init:
