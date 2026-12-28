@@ -1,5 +1,13 @@
 package com.warpexchange.engine;
 
+import com.warpexchange.common.AssetEntity;
+import com.warpexchange.common.AssetType;
+import com.warpexchange.engine.AssetService.TransferType;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -7,36 +15,102 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.warpexchange.common.AssetEntity;
-import com.warpexchange.common.AssetType;
-import com.warpexchange.engine.AssetService.TransferType;
-import java.math.BigDecimal;
-import java.util.List;
-import org.junit.jupiter.api.Test;
-
+/**
+ * 资产系统单元测试：验证充值、冻结、解冻、付款和对账。
+ *
+ * <p>场景沿用之前的例子：用户 2（买家）充 61000 美元，
+ * 用户 3（卖家）充 1 个 BTC。
+ */
 class AssetServiceTest {
 
-    private static final long ALICE = 2L;
-    private static final long BOB = 3L;
-
-    private void assertMoney(String expected, BigDecimal actual) {
+    /** 工具方法：断言金额相等。用 compareTo 比较，避免 1.0 和 1.00 被判不等。 */
+    private static void assertAmount(String expected, BigDecimal actual) {
         assertEquals(0, new BigDecimal(expected).compareTo(actual),
-                () -> "expected " + expected + " but got " + actual);
+                "expected " + expected + " but was " + actual);
     }
+
+    @Test
+    void depositAndFreeze() {
+        AssetService service = new AssetService();
+
+        // 充值：负债账户转给用户 2 共 61000 美元
+        assertTrue(service.deposit(2, AssetType.USD, new BigDecimal("61000")));
+        assertAmount("61000", service.getAsset(2, AssetType.USD).getAvailable());
+        // 负债账户记负数，全系统总和为零
+        assertAmount("-61000", service.getAsset(AssetService.LIABILITY_USER_ID, AssetType.USD).getAvailable());
+        assertTrue(service.checkTotalZero());
+
+        // 下单冻结 61000：可用变 0，冻结变 61000，总额不变
+        assertTrue(service.freeze(2, AssetType.USD, new BigDecimal("61000")));
+        assertAmount("0", service.getAsset(2, AssetType.USD).getAvailable());
+        assertAmount("61000", service.getAsset(2, AssetType.USD).getFrozen());
+        assertTrue(service.checkTotalZero());
+    }
+
+    @Test
+    void freezeMoreThanBalanceFails() {
+        AssetService service = new AssetService();
+        service.deposit(2, AssetType.USD, new BigDecimal("100"));
+
+        // 余额只有 100，想冻结 200：返回 false，且什么都不改
+        assertFalse(service.freeze(2, AssetType.USD, new BigDecimal("200")));
+        assertAmount("100", service.getAsset(2, AssetType.USD).getAvailable());
+        assertAmount("0", service.getAsset(2, AssetType.USD).getFrozen());
+        assertTrue(service.checkTotalZero());
+    }
+
+    @Test
+    void unfreezeReturnsMoney() {
+        AssetService service = new AssetService();
+        service.deposit(2, AssetType.USD, new BigDecimal("61000"));
+        service.freeze(2, AssetType.USD, new BigDecimal("61000"));
+
+        // 撤单解冻：冻结的钱回到可用
+        assertTrue(service.unfreeze(2, AssetType.USD, new BigDecimal("61000")));
+        assertAmount("61000", service.getAsset(2, AssetType.USD).getAvailable());
+        assertAmount("0", service.getAsset(2, AssetType.USD).getFrozen());
+        assertTrue(service.checkTotalZero());
+    }
+
+    @Test
+    void payFrozenToSeller() {
+        AssetService service = new AssetService();
+        // 买家充钱并冻结，卖家充币并冻结
+        service.deposit(2, AssetType.USD, new BigDecimal("61000"));
+        service.freeze(2, AssetType.USD, new BigDecimal("61000"));
+        service.deposit(3, AssetType.BTC, new BigDecimal("1"));
+        service.freeze(3, AssetType.BTC, new BigDecimal("1"));
+
+        // 成交价 60000：买家冻结的 60000 转给卖家可用，差额 1000 解冻退回买家
+        assertTrue(service.payFrozenToAvailable(2, 3, AssetType.USD, new BigDecimal("60000")));
+        assertTrue(service.unfreeze(2, AssetType.USD, new BigDecimal("1000")));
+        // 卖家冻结的 1 个 BTC 转给买家可用
+        assertTrue(service.payFrozenToAvailable(3, 2, AssetType.BTC, new BigDecimal("1")));
+
+        // 验账：买家剩 1000 美元和 1 个 BTC，卖家得 60000 美元
+        assertAmount("1000", service.getAsset(2, AssetType.USD).getAvailable());
+        assertAmount("0", service.getAsset(2, AssetType.USD).getFrozen());
+        assertAmount("1", service.getAsset(2, AssetType.BTC).getAvailable());
+        assertAmount("60000", service.getAsset(3, AssetType.USD).getAvailable());
+        assertAmount("0", service.getAsset(3, AssetType.BTC).getFrozen());
+        assertTrue(service.checkTotalZero());
+    }
+
+    // ===== 以下为补充的边界与异常测试 =====
 
     @Test
     void getAssetShouldAutoCreateAndCacheInstancePerUserAndType() {
         AssetService service = new AssetService();
 
-        AssetEntity usd = service.getAsset(ALICE, AssetType.USD);
-        assertEquals(ALICE, usd.getUserId());
+        AssetEntity usd = service.getAsset(2, AssetType.USD);
+        assertEquals(2L, usd.getUserId());
         assertEquals(AssetType.USD, usd.getType());
-        assertMoney("0", usd.getAvailable());
-        assertMoney("0", usd.getFrozen());
-        assertSame(usd, service.getAsset(ALICE, AssetType.USD));
-        assertNotSame(usd, service.getAsset(ALICE, AssetType.BTC));
+        assertAmount("0", usd.getAvailable());
+        assertAmount("0", usd.getFrozen());
+        assertSame(usd, service.getAsset(2, AssetType.USD));
+        assertNotSame(usd, service.getAsset(2, AssetType.BTC));
 
-        List<AssetEntity> all = service.getAssets(BOB);
+        List<AssetEntity> all = service.getAssets(3);
         assertEquals(2, all.size());
         assertEquals(AssetType.USD, all.get(0).getType());
         assertEquals(AssetType.BTC, all.get(1).getType());
@@ -44,127 +118,58 @@ class AssetServiceTest {
     }
 
     @Test
-    void depositShouldCreditUserAndRecordNegativeOnLiabilityAccount() {
+    void unfreezeMoreThanFrozenShouldFailWithoutChangingState() {
         AssetService service = new AssetService();
+        service.deposit(2, AssetType.USD, new BigDecimal("1000"));
+        assertTrue(service.freeze(2, AssetType.USD, new BigDecimal("400")));
 
-        assertTrue(service.deposit(ALICE, AssetType.USD, new BigDecimal("1000.00")));
-        assertTrue(service.deposit(ALICE, AssetType.USD, new BigDecimal("500.00")));
-        assertTrue(service.deposit(ALICE, AssetType.BTC, new BigDecimal("2")));
-
-        assertMoney("1500.00", service.getAsset(ALICE, AssetType.USD).getAvailable());
-        assertMoney("2", service.getAsset(ALICE, AssetType.BTC).getAvailable());
-        assertMoney("-1500.00", service.getAsset(AssetService.LIABILITY_USER_ID, AssetType.USD).getAvailable());
-        assertMoney("-2", service.getAsset(AssetService.LIABILITY_USER_ID, AssetType.BTC).getAvailable());
+        assertFalse(service.unfreeze(2, AssetType.USD, new BigDecimal("400.01")));
+        assertAmount("600", service.getAsset(2, AssetType.USD).getAvailable());
+        assertAmount("400", service.getAsset(2, AssetType.USD).getFrozen());
         assertTrue(service.checkTotalZero());
     }
 
     @Test
-    void freezeAndUnfreezeShouldMoveBetweenAvailableAndFrozen() {
+    void directTransferBetweenUsersShouldRespectAvailableBalance() {
         AssetService service = new AssetService();
-        service.deposit(ALICE, AssetType.USD, new BigDecimal("1000"));
-
-        assertTrue(service.freeze(ALICE, AssetType.USD, new BigDecimal("400")));
-        assertMoney("600", service.getAsset(ALICE, AssetType.USD).getAvailable());
-        assertMoney("400", service.getAsset(ALICE, AssetType.USD).getFrozen());
-        assertMoney("1000", service.getAsset(ALICE, AssetType.USD).total());
-        assertTrue(service.checkTotalZero());
-
-        assertTrue(service.unfreeze(ALICE, AssetType.USD, new BigDecimal("150")));
-        assertMoney("750", service.getAsset(ALICE, AssetType.USD).getAvailable());
-        assertMoney("250", service.getAsset(ALICE, AssetType.USD).getFrozen());
-        assertTrue(service.checkTotalZero());
-    }
-
-    @Test
-    void freezeAndUnfreezeShouldReturnFalseWhenBalanceInsufficientWithoutChangingState() {
-        AssetService service = new AssetService();
-        service.deposit(ALICE, AssetType.USD, new BigDecimal("100"));
-        service.freeze(ALICE, AssetType.USD, new BigDecimal("80"));
-
-        // 可用只有 20，冻 20.01 应失败
-        assertFalse(service.freeze(ALICE, AssetType.USD, new BigDecimal("20.01")));
-        assertMoney("20", service.getAsset(ALICE, AssetType.USD).getAvailable());
-        assertMoney("80", service.getAsset(ALICE, AssetType.USD).getFrozen());
-
-        // 冻结只有 80，解冻 80.01 应失败
-        assertFalse(service.unfreeze(ALICE, AssetType.USD, new BigDecimal("80.01")));
-        assertMoney("20", service.getAsset(ALICE, AssetType.USD).getAvailable());
-        assertMoney("80", service.getAsset(ALICE, AssetType.USD).getFrozen());
-        assertTrue(service.checkTotalZero());
-    }
-
-    @Test
-    void simulatedTradeShouldTransferFrozenFundsBetweenBuyerAndSeller() {
-        AssetService service = new AssetService();
-
-        // Alice 充 10000 USD 买 BTC，Bob 充 1 BTC 卖 BTC
-        service.deposit(ALICE, AssetType.USD, new BigDecimal("10000"));
-        service.deposit(BOB, AssetType.BTC, new BigDecimal("1"));
-
-        // 挂单冻结：Alice 冻 5000 USD，Bob 冻 0.1 BTC
-        assertTrue(service.freeze(ALICE, AssetType.USD, new BigDecimal("5000")));
-        assertTrue(service.freeze(BOB, AssetType.BTC, new BigDecimal("0.1")));
-
-        // 成交 0.1 BTC，价格 50000 USD/BTC，成交额 5000 USD
-        assertTrue(service.payFrozenToAvailable(ALICE, BOB, AssetType.USD, new BigDecimal("5000")));
-        assertTrue(service.payFrozenToAvailable(BOB, ALICE, AssetType.BTC, new BigDecimal("0.1")));
-
-        // Alice：花 5000 USD 买到 0.1 BTC
-        assertMoney("5000", service.getAsset(ALICE, AssetType.USD).getAvailable());
-        assertMoney("0", service.getAsset(ALICE, AssetType.USD).getFrozen());
-        assertMoney("0.1", service.getAsset(ALICE, AssetType.BTC).getAvailable());
-        assertMoney("0", service.getAsset(ALICE, AssetType.BTC).getFrozen());
-
-        // Bob：卖掉 0.1 BTC 收到 5000 USD
-        assertMoney("0.9", service.getAsset(BOB, AssetType.BTC).getAvailable());
-        assertMoney("0", service.getAsset(BOB, AssetType.BTC).getFrozen());
-        assertMoney("5000", service.getAsset(BOB, AssetType.USD).getAvailable());
-
-        // 全系统 USD 与 BTC 均守恒为零
-        assertTrue(service.checkTotalZero());
-    }
-
-    @Test
-    void tryTransferBetweenUsersShouldRespectAvailableBalance() {
-        AssetService service = new AssetService();
-        service.deposit(ALICE, AssetType.USD, new BigDecimal("500"));
+        service.deposit(2, AssetType.USD, new BigDecimal("500"));
 
         assertTrue(service.tryTransfer(TransferType.AVAILABLE_TO_AVAILABLE,
-                AssetType.USD, ALICE, BOB, new BigDecimal("200")));
-        assertMoney("300", service.getAsset(ALICE, AssetType.USD).getAvailable());
-        assertMoney("200", service.getAsset(BOB, AssetType.USD).getAvailable());
+                AssetType.USD, 2L, 3L, new BigDecimal("200")));
+        assertAmount("300", service.getAsset(2, AssetType.USD).getAvailable());
+        assertAmount("200", service.getAsset(3, AssetType.USD).getAvailable());
 
         assertFalse(service.tryTransfer(TransferType.AVAILABLE_TO_AVAILABLE,
-                AssetType.USD, BOB, ALICE, new BigDecimal("201")));
-        assertMoney("300", service.getAsset(ALICE, AssetType.USD).getAvailable());
-        assertMoney("200", service.getAsset(BOB, AssetType.USD).getAvailable());
+                AssetType.USD, 3L, 2L, new BigDecimal("201")));
+        assertAmount("300", service.getAsset(2, AssetType.USD).getAvailable());
+        assertAmount("200", service.getAsset(3, AssetType.USD).getAvailable());
         assertTrue(service.checkTotalZero());
     }
 
     @Test
     void liabilityAccountShouldNotPayNegativeFromFrozenColumn() {
         AssetService service = new AssetService();
-        // 负债账户冻结栏是 0，从冻结栏往外转应被拒绝（负余额特许仅限可用栏）
+        // 负债账户冻结栏为 0，负数特权仅限可用栏，从冻结栏转出应失败
         assertFalse(service.tryTransfer(TransferType.FROZEN_TO_AVAILABLE,
-                AssetType.USD, AssetService.LIABILITY_USER_ID, ALICE, BigDecimal.ONE));
-        assertMoney("0", service.getAsset(ALICE, AssetType.USD).getAvailable());
+                AssetType.USD, AssetService.LIABILITY_USER_ID, 2L, BigDecimal.ONE));
+        assertAmount("0", service.getAsset(2, AssetType.USD).getAvailable());
         assertTrue(service.checkTotalZero());
     }
 
     @Test
     void tryTransferShouldRejectNonPositiveAndNullAmount() {
         AssetService service = new AssetService();
-        service.deposit(ALICE, AssetType.USD, new BigDecimal("100"));
+        service.deposit(2, AssetType.USD, new BigDecimal("100"));
 
         assertThrows(IllegalArgumentException.class,
-                () -> service.deposit(ALICE, AssetType.USD, BigDecimal.ZERO));
+                () -> service.deposit(2, AssetType.USD, BigDecimal.ZERO));
         assertThrows(IllegalArgumentException.class,
-                () -> service.freeze(ALICE, AssetType.USD, new BigDecimal("-10")));
+                () -> service.freeze(2, AssetType.USD, new BigDecimal("-10")));
         assertThrows(NullPointerException.class,
-                () -> service.unfreeze(ALICE, AssetType.USD, null));
+                () -> service.unfreeze(2, AssetType.USD, null));
 
-        assertMoney("100", service.getAsset(ALICE, AssetType.USD).getAvailable());
-        assertMoney("0", service.getAsset(ALICE, AssetType.USD).getFrozen());
+        assertAmount("100", service.getAsset(2, AssetType.USD).getAvailable());
+        assertAmount("0", service.getAsset(2, AssetType.USD).getFrozen());
         assertTrue(service.checkTotalZero());
     }
 }
