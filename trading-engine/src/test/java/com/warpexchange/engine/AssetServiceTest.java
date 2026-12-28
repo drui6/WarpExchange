@@ -1,13 +1,18 @@
 package com.warpexchange.engine;
 
+// 公共模型：资产实体与资产类型
 import com.warpexchange.common.AssetEntity;
 import com.warpexchange.common.AssetType;
+// 被测服务定义的转账类型
 import com.warpexchange.engine.AssetService.TransferType;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
+// 金额类型与集合接口
 import java.math.BigDecimal;
 import java.util.Map;
 
+// 断言：相等 / 为假 / 非同一实例 / 同一实例 / 抛异常 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;

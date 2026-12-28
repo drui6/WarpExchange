@@ -1,5 +1,6 @@
 package com.warpexchange.engine;
 
+// 断言：相等 / 非空 / 为空 / 同一实例 / 抛异常 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -7,12 +8,15 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+// 公共模型：资产类型、买卖方向、订单实体与状态
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
 import com.warpexchange.common.OrderStatus;
+// 金额类型与列表接口
 import java.math.BigDecimal;
 import java.util.List;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
 
 /**
