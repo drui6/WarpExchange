@@ -1,0 +1,174 @@
+package com.warpexchange.api;
+
+import com.warpexchange.api.UserService.LoginResult;
+import com.warpexchange.api.UserService.User;
+import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 用户服务单元测试：注册校验、密码哈希、登录发 token、登出与并发注册。
+ */
+class UserServiceTest {
+
+    @Test
+    void registerShouldNormalizeEmailHashPasswordAndAssignIdsFromTwo() {
+        UserService service = new UserService();
+
+        User alice = service.register("  Alice@Example.COM  ", "secret123");
+        User bob = service.register("bob@example.com", "another123");
+
+        assertEquals(2, alice.id());
+        assertEquals(3, bob.id());
+        assertEquals("alice@example.com", alice.email());
+        assertEquals("bob@example.com", bob.email());
+        assertTrue(alice.createdAt() > 0);
+        // 只存 BCrypt 哈希，不存明文
+        assertNotEquals("secret123", alice.passwordHash());
+        assertFalse(alice.passwordHash().contains("secret123"));
+        assertTrue(alice.passwordHash().startsWith("$2"));
+        // BCrypt 自带随机盐：同密码哈希也不同
+        User carol = service.register("carol@example.com", "secret123");
+        assertNotEquals(alice.passwordHash(), carol.passwordHash());
+    }
+
+    @Test
+    void registerShouldRejectInvalidEmail() {
+        UserService service = new UserService();
+
+        assertThrows(IllegalArgumentException.class, () -> service.register(null, "secret123"));
+        assertThrows(IllegalArgumentException.class, () -> service.register("", "secret123"));
+        assertThrows(IllegalArgumentException.class, () -> service.register("plain", "secret123"));
+        assertThrows(IllegalArgumentException.class, () -> service.register("a@", "secret123"));
+        assertThrows(IllegalArgumentException.class, () -> service.register("@b.com", "secret123"));
+        assertThrows(IllegalArgumentException.class, () -> service.register("a b@c.com", "secret123"));
+    }
+
+    @Test
+    void registerShouldRejectShortOrNullPassword() {
+        UserService service = new UserService();
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.register("a@b.com", "12345"));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.register("a@b.com", null));
+    }
+
+    @Test
+    void registerDuplicateEmailShouldFailRegardlessOfCase() {
+        UserService service = new UserService();
+        service.register("alice@example.com", "secret123");
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> service.register("ALICE@example.com", "secret456"));
+        assertEquals("email already registered", ex.getMessage());
+    }
+
+    @Test
+    void loginShouldReturnTokenThatAuthenticatesToUserId() {
+        UserService service = new UserService();
+        User user = service.register("alice@example.com", "secret123");
+
+        LoginResult login = service.login("Alice@Example.com", "secret123");
+
+        assertNotNull(login.token());
+        assertFalse(login.token().isBlank());
+        assertEquals(user.id(), login.userId());
+        assertEquals("alice@example.com", login.email());
+        assertEquals(user.id(), service.authenticate(login.token()));
+    }
+
+    @Test
+    void loginShouldNotRevealWhetherEmailExists() {
+        UserService service = new UserService();
+        service.register("alice@example.com", "secret123");
+
+        IllegalArgumentException wrongPassword = assertThrows(IllegalArgumentException.class,
+                () -> service.login("alice@example.com", "wrong-pass"));
+        IllegalArgumentException unknownEmail = assertThrows(IllegalArgumentException.class,
+                () -> service.login("nobody@example.com", "secret123"));
+
+        // 两种失败返回同样的错误信息，不泄露邮箱是否注册过
+        assertEquals("invalid email or password", wrongPassword.getMessage());
+        assertEquals(wrongPassword.getMessage(), unknownEmail.getMessage());
+        // 密码为 null 同样按凭据错误处理
+        assertThrows(IllegalArgumentException.class,
+                () -> service.login("alice@example.com", null));
+    }
+
+    @Test
+    void logoutShouldInvalidateTokenOnly() {
+        UserService service = new UserService();
+        service.register("alice@example.com", "secret123");
+        LoginResult first = service.login("alice@example.com", "secret123");
+        LoginResult second = service.login("alice@example.com", "secret123");
+        // 两次登录各自发独立 token
+        assertNotEquals(first.token(), second.token());
+
+        service.logout(first.token());
+
+        assertNull(service.authenticate(first.token()));
+        assertEquals(first.userId(), service.authenticate(second.token()));
+    }
+
+    @Test
+    void authenticateShouldReturnNullForUnknownOrNullToken() {
+        UserService service = new UserService();
+        service.register("alice@example.com", "secret123");
+        service.login("alice@example.com", "secret123");
+
+        assertNull(service.authenticate("not-a-real-token"));
+        assertNull(service.authenticate(null));
+        // 登出 null 和无效 token 不抛异常
+        service.logout(null);
+        service.logout("not-a-real-token");
+    }
+
+    @Test
+    void concurrentRegistrationWithSameEmailShouldLetOnlyOneSucceed() throws Exception {
+        UserService service = new UserService();
+        int threads = 4;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(threads);
+        AtomicInteger success = new AtomicInteger();
+        AtomicInteger duplicate = new AtomicInteger();
+
+        for (int i = 0; i < threads; i++) {
+            pool.submit(() -> {
+                try {
+                    start.await();
+                    service.register("same@example.com", "secret123");
+                    success.incrementAndGet();
+                } catch (IllegalArgumentException e) {
+                    duplicate.incrementAndGet();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    done.countDown();
+                }
+            });
+        }
+        start.countDown();
+        assertTrue(done.await(10, TimeUnit.SECONDS));
+        pool.shutdownNow();
+
+        assertEquals(1, success.get());
+        assertEquals(threads - 1, duplicate.get());
+        LoginResult login = service.login("same@example.com", "secret123");
+        // 并发下失败注册也会消耗一个 ID，这里只保证拿到的是有效用户编号
+        assertTrue(login.userId() >= 2);
+    }
+}
