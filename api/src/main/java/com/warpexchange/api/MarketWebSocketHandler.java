@@ -133,7 +133,7 @@ public class MarketWebSocketHandler extends TextWebSocketHandler {
         BigDecimal lastPrice = quotationService.getLastPrice();
         Map<String, Object> snapshot = Map.of(
                 "type", "market",
-                "lastPrice", lastPrice == null ? "" : lastPrice.toPlainString(),
+                "lastPrice", lastPrice == null ? "" : ApiController.fmt(lastPrice),
                 "buyOrders", tradingEngine.getBuyBook().stream()
                         .map(ApiController.OrderView::of).toList(),
                 "sellOrders", tradingEngine.getSellBook().stream()

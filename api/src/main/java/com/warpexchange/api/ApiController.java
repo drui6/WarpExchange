@@ -129,7 +129,8 @@ public class ApiController {
     public record AssetView(AssetType type, BigDecimal available, BigDecimal frozen) {
         /** 由资产实体转成视图，不暴露内部实体的其他细节。 */
         static AssetView of(AssetEntity asset) {
-            return new AssetView(asset.getType(), asset.getAvailable(), asset.getFrozen());
+            return new AssetView(asset.getType(),
+                    num(asset.getAvailable()), num(asset.getFrozen()));
         }
     }
 
@@ -151,8 +152,8 @@ public class ApiController {
         /** 由订单实体转成视图。 */
         static OrderView of(OrderEntity order) {
             return new OrderView(order.getOrderId(), order.getUserId(),
-                    order.getDirection(), order.getPrice(), order.getQuantity(),
-                    order.getUnfilledQuantity(), order.getStatus().name(),
+                    order.getDirection(), num(order.getPrice()), num(order.getQuantity()),
+                    num(order.getUnfilledQuantity()), order.getStatus().name(),
                     order.getCreatedAt());
         }
     }
@@ -170,7 +171,8 @@ public class ApiController {
         /** 由撮合结果转成视图。 */
         static MatchView of(MatchResult match) {
             return new MatchView(match.takerOrder().getOrderId(),
-                    match.makerOrder().getOrderId(), match.price(), match.quantity());
+                    match.makerOrder().getOrderId(),
+                    num(match.price()), num(match.quantity()));
         }
     }
 
@@ -369,9 +371,9 @@ public class ApiController {
                             long tradeCount) {
         /** 由行情服务的 K 线转成视图。 */
         static KLineView of(KLine kLine) {
-            return new KLineView(kLine.getStartTime(), kLine.getOpen(),
-                    kLine.getHigh(), kLine.getLow(), kLine.getClose(),
-                    kLine.getVolume(), kLine.getTradeCount());
+            return new KLineView(kLine.getStartTime(), num(kLine.getOpen()),
+                    num(kLine.getHigh()), num(kLine.getLow()), num(kLine.getClose()),
+                    num(kLine.getVolume()), kLine.getTradeCount());
         }
     }
 
@@ -399,10 +401,31 @@ public class ApiController {
     public Map<String, Object> ticker() {
         BigDecimal lastPrice = quotationService.getLastPrice();
         return Map.of("symbol", "BTC/USD",
-                "lastPrice", lastPrice == null ? "" : lastPrice.toPlainString());
+                "lastPrice", lastPrice == null ? "" : fmt(lastPrice));
     }
 
     // ---------- 工具与异常 ----------
+
+    /**
+     * 金额格式化：去掉尾零，60000.000... 显示为 60000。
+     *
+     * @param value 金额，可为 null
+     * @return 去尾零后的纯十进制字符串，null 返回 null
+     */
+    static String fmt(BigDecimal value) {
+        return value == null ? null : value.stripTrailingZeros().toPlainString();
+    }
+
+    /**
+     * 金额数值归一化：去掉 DECIMAL(36,18) 读回带来的尾零，
+     * 同时保证 scale 不为负，避免 Jackson 将 60000 序列化成 6E+4。
+     *
+     * @param value 金额，可为 null
+     * @return 去尾零后的 BigDecimal，null 返回 null
+     */
+    static BigDecimal num(BigDecimal value) {
+        return value == null ? null : new BigDecimal(fmt(value));
+    }
 
     /**
      * 从 Authorization: Bearer &lt;token&gt; 头解析 userId，无效抛 401。

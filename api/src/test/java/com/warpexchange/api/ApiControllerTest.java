@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 // Mockito：模拟 WebSocket 会话并验证发送次数
+import org.mockito.ArgumentCaptor;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -462,5 +463,47 @@ class ApiControllerTest {
         assertEquals("CANCEL_ORDER", events.get(2).type().name());
         assertEquals(3, eventStore.maxSequenceId());
         assertEquals(events.get(1).sequenceId(), events.get(1).orderId());
+    }
+
+    /** DECIMAL(36,18) 带来的 18 位尾零在 HTTP 与 WebSocket 输出中都不出现，且不变成科学计数法。 */
+    @Test
+    void amountFieldsShouldStripTrailingZeros() throws Exception {
+        // 充值金额、价格、数量都带 18 位尾零，模拟 MySQL DECIMAL(36,18) 读回的 scale
+        postJson("/api/deposit", aliceToken,
+                "{\"assetType\":\"BTC\",\"amount\":1.000000000000000000}", 200);
+        String assetsBody = mockMvc.perform(get("/api/assets").header("Authorization", bearer(aliceToken)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertTrue(assetsBody.contains("\"available\":1"), assetsBody);
+        assertFalse(assetsBody.contains("000000000000000000"), assetsBody);
+
+        postJson("/api/deposit", bobToken,
+                "{\"assetType\":\"USD\",\"amount\":60000.000000000000000000}", 200);
+        postJson("/api/orders", aliceToken,
+                "{\"direction\":\"SELL\",\"price\":60000.000000000000000000,"
+                        + "\"quantity\":1.000000000000000000}", 200);
+        postJson("/api/orders", bobToken,
+                "{\"direction\":\"BUY\",\"price\":60000.000000000000000000,"
+                        + "\"quantity\":1.000000000000000000}", 200);
+
+        // 资产、订单、盘口、K 线、最新价统一去尾零
+        for (String url : new String[]{"/api/assets", "/api/orders", "/api/orderbook",
+                "/api/klines?interval=MINUTE", "/api/ticker"}) {
+            String body = mockMvc.perform(get(url).header("Authorization", bearer(bobToken)))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            assertFalse(body.contains("000000000000000000"), url + " -> " + body);
+            assertFalse(body.contains("6E+4"), url + " -> " + body);
+        }
+        assertEquals("60000", new ObjectMapper().readTree(
+                mockMvc.perform(get("/api/ticker")).andReturn().getResponse().getContentAsString())
+                .get("lastPrice").asText());
+
+        // WebSocket 快照里的最新价同样不带尾零
+        ArgumentCaptor<TextMessage> captor = ArgumentCaptor.forClass(TextMessage.class);
+        verify(marketSession, org.mockito.Mockito.atLeastOnce()).sendMessage(captor.capture());
+        String lastSnapshot = captor.getAllValues().get(captor.getAllValues().size() - 1).getPayload();
+        assertTrue(lastSnapshot.contains("\"lastPrice\":\"60000\""), lastSnapshot);
+        assertFalse(lastSnapshot.contains("000000000000000000"), lastSnapshot);
     }
 }
