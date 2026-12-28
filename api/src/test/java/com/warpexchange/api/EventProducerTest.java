@@ -1,22 +1,30 @@
 package com.warpexchange.api;
 
+// JSON 解析工具：把消息体反序列化回 SequencedEvent 核对字段
 import com.fasterxml.jackson.databind.ObjectMapper;
+// 公共模型：资产类型、买卖方向与定序事件格式
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.event.SequencedEvent;
+// JUnit 测试注解
 import org.junit.jupiter.api.Test;
+// Mockito：捕获发送参数、构造 KafkaTemplate 替身
 import org.mockito.ArgumentCaptor;
+// Spring Kafka 模板：被测 EventProducer 依赖
 import org.springframework.kafka.core.KafkaTemplate;
 
+// 金额类型与模拟 Kafka 回执的并发类型
 import java.math.BigDecimal;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 
+// 断言：相等 / 异常类型 / 抛异常 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+// Mockito 参数匹配与替身行为定义
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;

@@ -1,11 +1,15 @@
 package com.warpexchange.api;
 
+// JSON 序列化：把定序事件转成消息体
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+// 定序事件格式
 import com.warpexchange.common.event.SequencedEvent;
+// Spring Kafka 模板与组件注解
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Component;
 
+// 同步等待 Kafka 确认所需的并发类型
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -50,11 +54,14 @@ public class EventProducer {
     public void send(SequencedEvent event) {
         try {
             String json = objectMapper.writeValueAsString(event);
+            // key 用 sequenceId，配合单分区主题保证下游按全局顺序消费
+            // 同步等 Kafka 确认（acks=all），没确认就抛异常，绝不让事件只落库不上 Kafka
             kafkaTemplate.send(TOPIC, String.valueOf(event.sequenceId()), json)
                     .get(5, TimeUnit.SECONDS);
         } catch (JsonProcessingException | InterruptedException
                  | ExecutionException | TimeoutException e) {
             if (e instanceof InterruptedException) {
+                // 恢复中断标志，不吞掉线程中断信号
                 Thread.currentThread().interrupt();
             }
             throw new IllegalStateException("failed to publish event " + event.sequenceId(), e);

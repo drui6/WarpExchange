@@ -12,22 +12,24 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 // HTTP 媒体类型与 MockMvc 测试工具
 import org.springframework.http.MediaType;
-import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+// Spring Kafka 模板：替身化后验证事件是否发出
+import org.springframework.kafka.core.KafkaTemplate;
 // WebSocket 文本消息与会话：验证下单、撤单后触发推送
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
+// Mockito：捕获推送消息内容
+import org.mockito.ArgumentCaptor;
+// 模拟 Kafka 发送回执的 CompletableFuture
+import java.util.concurrent.CompletableFuture;
 
 // 断言：相等 / 为假 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-// Mockito：模拟 WebSocket 会话并验证发送次数
-import org.mockito.ArgumentCaptor;
-import java.util.concurrent.CompletableFuture;
-
+// Mockito：模拟 WebSocket 会话、Kafka 模板并验证调用次数与参数
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
