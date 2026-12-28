@@ -53,11 +53,6 @@ xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/x
 </dependency>
 <dependency>
 <groupId>com.warpexchange</groupId>
-<artifactId>warp-trading-engine</artifactId>
-<version>${project.version}</version>
-</dependency>
-<dependency>
-<groupId>com.warpexchange</groupId>
 <artifactId>warp-quotation</artifactId>
 <version>${project.version}</version>
 </dependency>

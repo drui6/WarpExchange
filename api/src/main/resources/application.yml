@@ -19,6 +19,12 @@ spring:
       retries: 3  # 网络抖动等可恢复错误重试 3 次
       key-serializer: org.apache.kafka.common.serialization.StringSerializer  # key 是 sequenceId 字符串
       value-serializer: org.apache.kafka.common.serialization.StringSerializer  # value 是事件 JSON 字符串
+    # 成交事件消费者：行情在内存，API 重启要从头重放全部成交重建 K 线
+    consumer:
+      group-id: api-quotation-${random.uuid}  # 随机组保证每次重启都从 earliest 重放历史成交
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
 
 server:
   port: 8081

@@ -11,6 +11,15 @@ spring:
     init:
       mode: always
       schema-locations: classpath:schema-h2.sql
+  # 测试不连接真实 Kafka，只验证上下文与 Bean 装配
+  kafka:
+    consumer:
+      group-id: api-quotation-test
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      auto-startup: false
 
 server:
   port: 8081

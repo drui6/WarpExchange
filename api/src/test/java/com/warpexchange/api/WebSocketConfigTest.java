@@ -1,7 +1,6 @@
 package com.warpexchange.api;
 
-// 引擎门面与行情服务：构造推送处理器所需的依赖
-import com.warpexchange.engine.TradingEngine;
+// 行情服务：构造推送处理器所需的依赖
 import com.warpexchange.quotation.QuotationService;
 // JUnit 测试注解
 import org.junit.jupiter.api.Test;
@@ -23,7 +22,7 @@ class WebSocketConfigTest {
     @Test
     void registerWebSocketHandlersShouldBindMarketEndpointAndAllowedOrigin() {
         MarketWebSocketHandler handler =
-                new MarketWebSocketHandler(new TradingEngine(), new QuotationService());
+                new MarketWebSocketHandler(mock(EngineClient.class), new QuotationService());
         WebSocketHandlerRegistry registry = mock(WebSocketHandlerRegistry.class);
         WebSocketHandlerRegistration registration = mock(WebSocketHandlerRegistration.class);
         when(registry.addHandler(handler, "/ws/market")).thenReturn(registration);

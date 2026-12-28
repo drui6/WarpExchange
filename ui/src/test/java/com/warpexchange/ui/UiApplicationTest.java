@@ -48,5 +48,9 @@ class UiApplicationTest {
         assertTrue(html.contains("ws://localhost:8081/ws/market"));
         assertTrue(html.contains("if (lastSnapshot) renderSnapshot(lastSnapshot)"));
         assertFalse(html.contains("refreshMarket();"));
+        // 写请求改为异步受理：不再引用旧的 success / matches 字段
+        assertTrue(html.contains("下单已受理，等待引擎处理"));
+        assertFalse(html.contains("data.success"));
+        assertFalse(html.contains("data.matches"));
     }
 }

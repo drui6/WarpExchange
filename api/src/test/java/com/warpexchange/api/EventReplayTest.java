@@ -1,14 +1,13 @@
 package com.warpexchange.api;
 
-// 公共模型：资产类型、买卖方向、资产实体
-import com.warpexchange.common.AssetEntity;
+// JSON 序列化工具：模拟 Kafka trade-events 消息体
+import com.fasterxml.jackson.databind.ObjectMapper;
+// 公共模型：资产类型、买卖方向
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
-// 定序事件格式
+// 定序事件与成交事件格式
 import com.warpexchange.common.event.SequencedEvent;
-// 引擎处理结果
-import com.warpexchange.engine.MatchResult;
-import com.warpexchange.engine.TradingEngine;
+import com.warpexchange.common.event.TradeEvent;
 // 行情服务与 K 线周期
 import com.warpexchange.quotation.KLine;
 import com.warpexchange.quotation.KLineInterval;
@@ -22,88 +21,55 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 // 金额类型
 import java.math.BigDecimal;
-// 资产 Map
-import java.util.Map;
+// 列表接口
+import java.util.List;
 
-// 断言：相等 / 为空 / 为真
+// 断言：相等
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+// Mockito：行情推送处理器替身，只验证行情重建
+import static org.mockito.Mockito.mock;
 
 /**
- * 事件重放恢复测试：模拟进程重启，用落库事件重建资产、盘口和 K 线，并验证定序器续号。
+ * 事件重放恢复测试：模拟 API 进程重启，用落库事件给定序器续号，
+ * 并用 Kafka 成交事件重建 K 线（账本恢复由独立引擎负责）。
  */
 class EventReplayTest {
 
-    /**
-     * 保存事件并交给引擎处理，成交同步喂行情，模拟一次正常的写请求。
-     *
-     * @param store           事件存储
-     * @param engine          交易引擎
-     * @param quotationService 行情服务
-     * @param event           要处理的定序事件
-     * @return 引擎处理结果
-     */
-    private static TradingEngine.ProcessResult apply(EventStore store, TradingEngine engine,
-                                                     QuotationService quotationService,
-                                                     SequencedEvent event) {
-        store.save(event);
-        TradingEngine.ProcessResult result = engine.processEvent(event);
-        for (MatchResult match : result.matches()) {
-            quotationService.onTick(new QuotationService.Tick(
-                    match.price(), match.quantity(), event.createdAt()));
-        }
-        return result;
-    }
+    /** 共享 JSON 序列化器。 */
+    private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** 重启后重放：资产、盘口、K 线全部恢复，定序器从最大序号继续发号。 */
+    /** 重启后事件表续号不断链，成交事件重放恢复最新价与 K 线。 */
     @Test
-    void replayShouldRestoreAssetsOrderBookKLinesAndContinueSequence() {
+    void replayShouldRestoreSequenceAndKLinesFromEvents() throws Exception {
         JdbcTemplate jdbcTemplate = TestDatabase.newJdbcTemplate();
         EventStore store = new EventStore(jdbcTemplate);
         Sequencer sequencer = new Sequencer(store.maxSequenceId());
-        TradingEngine engine = new TradingEngine();
-        QuotationService quotationService = new QuotationService();
 
-        // 卖家 2 充 1 BTC，买家 3 充 61000 USD；卖家挂 60000 卖 1 BTC，买家出 61000 买 1 BTC 成交
-        apply(store, engine, quotationService,
-                sequencer.sequenceDeposit(2, AssetType.BTC, new BigDecimal("1")));
-        apply(store, engine, quotationService,
-                sequencer.sequenceDeposit(3, AssetType.USD, new BigDecimal("61000")));
-        apply(store, engine, quotationService,
-                sequencer.sequenceCreateOrder(2, Direction.SELL,
-                        new BigDecimal("60000"), new BigDecimal("1")));
-        apply(store, engine, quotationService,
-                sequencer.sequenceCreateOrder(3, Direction.BUY,
-                        new BigDecimal("61000"), new BigDecimal("1")));
-        assertEquals(4, engine.getLastProcessedSequenceId());
+        // 模拟重启前落库的四笔事件（含一笔 60000 成交）
+        SequencedEvent depositSeller = sequencer.sequenceDeposit(
+                2, AssetType.BTC, new BigDecimal("1"));
+        SequencedEvent depositBuyer = sequencer.sequenceDeposit(
+                3, AssetType.USD, new BigDecimal("61000"));
+        SequencedEvent sell = sequencer.sequenceCreateOrder(
+                2, Direction.SELL, new BigDecimal("60000"), new BigDecimal("1"));
+        SequencedEvent buy = sequencer.sequenceCreateOrder(
+                3, Direction.BUY, new BigDecimal("61000"), new BigDecimal("1"));
+        for (SequencedEvent event : List.of(depositSeller, depositBuyer, sell, buy)) {
+            store.save(event);
+        }
 
-        // 模拟进程重启：内存状态全部丢弃，只保留数据库里的 JdbcTemplate
+        // 模拟进程重启：内存状态全部丢弃，只保留数据库里的事件表与 Kafka 成交流
         EventStore restartedStore = new EventStore(jdbcTemplate);
         Sequencer restartedSequencer = new Sequencer(restartedStore.maxSequenceId());
-        QuotationService restartedQuotation = new QuotationService();
-        TradingEngine restartedEngine =
-                new ApiApplication().tradingEngine(restartedStore, restartedQuotation);
-
-        // 引擎进度和定序器续号点都恢复到最大序号
-        assertEquals(4, restartedEngine.getLastProcessedSequenceId());
+        assertEquals(4, restartedStore.loadAll().size());
         assertEquals(4, restartedSequencer.getLastSequenceId());
 
-        // 资产恢复：卖家得 60000 USD，买家剩 1000 USD 和 1 BTC
-        Map<AssetType, AssetEntity> sellerAssets = restartedEngine.getAssets(2);
-        assertEquals(0, new BigDecimal("60000").compareTo(
-                sellerAssets.get(AssetType.USD).getAvailable()));
-        assertEquals(0, BigDecimal.ZERO.compareTo(
-                sellerAssets.get(AssetType.BTC).getAvailable()));
-        Map<AssetType, AssetEntity> buyerAssets = restartedEngine.getAssets(3);
-        assertEquals(0, new BigDecimal("1000").compareTo(
-                buyerAssets.get(AssetType.USD).getAvailable()));
-        assertEquals(0, new BigDecimal("1").compareTo(
-                buyerAssets.get(AssetType.BTC).getAvailable()));
-        assertTrue(restartedEngine.checkTotalZero());
-
-        // 盘口恢复：一单全成交，买卖盘都为空
-        assertTrue(restartedEngine.getBuyBook().isEmpty());
-        assertTrue(restartedEngine.getSellBook().isEmpty());
+        QuotationService restartedQuotation = new QuotationService();
+        TradeEventConsumer consumer = new TradeEventConsumer(
+                restartedQuotation, mock(MarketWebSocketHandler.class));
+        TradeEvent trade = new TradeEvent(buy.sequenceId(), 4, 3,
+                new BigDecimal("60000"), new BigDecimal("1"), buy.createdAt());
+        consumer.onTrade(MAPPER.writeValueAsString(trade));
 
         // 行情恢复：最新价 60000，MINUTE 一根 K 线开高低收 60000、量 1、笔数 1
         assertEquals(0, new BigDecimal("60000").compareTo(restartedQuotation.getLastPrice()));
@@ -119,9 +85,7 @@ class EventReplayTest {
                 2, AssetType.USD, new BigDecimal("5"));
         assertEquals(5, next.sequenceId());
         assertEquals(4, next.previousId());
-        apply(restartedStore, restartedEngine, restartedQuotation, next);
-        assertEquals(5, restartedEngine.getLastProcessedSequenceId());
-        assertEquals(0, new BigDecimal("60005").compareTo(
-                restartedEngine.getAssets(2).get(AssetType.USD).getAvailable()));
+        restartedStore.save(next);
+        assertEquals(5, restartedStore.maxSequenceId());
     }
 }

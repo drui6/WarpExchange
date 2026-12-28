@@ -153,44 +153,42 @@ function logout() {
   refreshAll();
 }
 
-/** 充值：按所选资产类型和金额调用充值接口。 */
+/** 充值：按所选资产类型和金额调用充值接口（异步受理，结果由页面轮询刷新）。 */
 async function deposit() {
   try {
     await call("/deposit", "POST", {
       assetType: document.getElementById("depType").value,
       amount: Number(document.getElementById("depAmount").value)
     });
-    msg("充值成功");
+    msg("充值已受理，等待引擎处理");
     refreshAll();
   } catch (e) { msg("充值失败：" + e.message); }
 }
 
 /**
- * 下单：提交限价单，根据返回提示成交/挂单/余额不足。
+ * 下单：提交限价单，API 只做异步受理，成交与挂单结果由轮询和行情推送呈现。
  * @param {string} direction 买卖方向 BUY / SELL
  */
 async function placeOrder(direction) {
   try {
-    const data = await call("/orders", "POST", {
+    await call("/orders", "POST", {
       direction,
       price: Number(document.getElementById("price").value),
       quantity: Number(document.getElementById("quantity").value)
     });
-    if (!data.success) msg("下单失败：余额不足");
-    else if (data.matches.length) msg("成交 " + data.matches.length + " 笔，价 " + data.matches[0].price);
-    else msg("挂单成功，等待成交");
+    msg("下单已受理，等待引擎处理");
     refreshAll();
   } catch (e) { msg("下单失败：" + e.message); }
 }
 
 /**
- * 撤单：按订单号撤销自己的活动订单。
+ * 撤单：按订单号撤销自己的活动订单（异步受理）。
  * @param {number} orderId 订单号
  */
 async function cancelOrder(orderId) {
   try {
     const data = await call("/orders/" + orderId + "/cancel", "POST");
-    msg(data.cancelled ? "撤单成功" : "撤单失败：订单不存在或已成交");
+    msg(data.cancelled ? "撤单已受理" : "撤单失败：订单不存在或已成交");
     refreshAll();
   } catch (e) { msg("撤单失败：" + e.message); }
 }

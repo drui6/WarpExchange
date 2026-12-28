@@ -3,15 +3,10 @@ package com.warpexchange.api;
 // JSON 解析工具：把推送的快照 JSON 读成树
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-// 公共模型：资产类型、买卖方向、定序事件
-import com.warpexchange.common.AssetType;
+// 公共模型：买卖方向
 import com.warpexchange.common.Direction;
-import com.warpexchange.common.event.SequencedEvent;
-// 引擎门面与行情服务：准备盘口和 K 线数据
-import com.warpexchange.engine.TradingEngine;
+// 行情服务：准备 K 线数据
 import com.warpexchange.quotation.QuotationService;
-// 定序器：生成事件序号
-import com.warpexchange.sequencer.Sequencer;
 // JUnit 测试注解与断言
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,12 +21,14 @@ import org.springframework.web.socket.WebSocketSession;
 import java.io.IOException;
 // 金额类型
 import java.math.BigDecimal;
+// 列表接口
+import java.util.List;
 
 // 断言：相等 / 为真 / 抛异常
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-// Mockito：模拟 WebSocket 会话、捕获发送内容
+// Mockito：模拟 WebSocket 会话、引擎客户端，捕获发送内容
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
@@ -49,22 +46,21 @@ class MarketWebSocketHandlerTest {
     /** 共享的 JSON 解析器。 */
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** 定序器，每个测试重新创建。 */
-    private Sequencer sequencer;
-    /** 交易引擎，每个测试重新创建。 */
-    private TradingEngine engine;
     /** 行情服务，每个测试重新创建。 */
     private QuotationService quotationService;
+    /** 引擎查询客户端替身：提供快照里的盘口。 */
+    private EngineClient engineClient;
     /** 被测的行情推送处理器，每个测试重新创建。 */
     private MarketWebSocketHandler handler;
 
     /** 每个测试前重建依赖。 */
     @BeforeEach
     void setUp() {
-        sequencer = new Sequencer();
-        engine = new TradingEngine();
         quotationService = new QuotationService();
-        handler = new MarketWebSocketHandler(engine, quotationService);
+        engineClient = mock(EngineClient.class);
+        when(engineClient.orderBook()).thenReturn(new ApiController.OrderBookView(
+                List.of(), List.of()));
+        handler = new MarketWebSocketHandler(engineClient, quotationService);
     }
 
     /**
@@ -76,32 +72,6 @@ class MarketWebSocketHandlerTest {
         WebSocketSession session = mock(WebSocketSession.class);
         when(session.isOpen()).thenReturn(true);
         return session;
-    }
-
-    /**
-     * 往引擎里充一笔资产。
-     *
-     * @param userId    用户 ID
-     * @param assetType 资产类型
-     * @param amount    金额
-     */
-    private void deposit(long userId, AssetType assetType, String amount) {
-        SequencedEvent event = sequencer.sequenceDeposit(
-                userId, assetType, new BigDecimal(amount));
-        engine.processEvent(event);
-    }
-
-    /**
-     * 往引擎里挂一笔卖单，让卖盘有订单。
-     *
-     * @param userId 用户 ID
-     * @param price  挂单价
-     * @param qty    数量
-     */
-    private void placeSellOrder(long userId, String price, String qty) {
-        SequencedEvent event = sequencer.sequenceCreateOrder(
-                userId, Direction.SELL, new BigDecimal(price), new BigDecimal(qty));
-        engine.processEvent(event);
     }
 
     /**
@@ -138,8 +108,11 @@ class MarketWebSocketHandlerTest {
     /** 广播推送最新价、盘口和四周期 K 线，后续行情变化后再次广播能带上新值。 */
     @Test
     void broadcastShouldPushLatestPriceBookAndKLines() throws Exception {
-        deposit(1, AssetType.BTC, "1");
-        placeSellOrder(1, "60000", "1");
+        // 引擎盘口里有一笔 60000 卖单
+        when(engineClient.orderBook()).thenReturn(new ApiController.OrderBookView(
+                List.of(), List.of(new ApiController.OrderView(
+                        2, 1, Direction.SELL, new BigDecimal("60000"),
+                        new BigDecimal("1"), new BigDecimal("1"), "OPEN", 1001L))));
         long time = 1_700_000_000_000L;
         tick("60000", "1", time);
         WebSocketSession session = openSession();

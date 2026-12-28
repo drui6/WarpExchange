@@ -1,7 +1,6 @@
 package com.warpexchange.api;
 
-// 被测试的三个 Bean 类型
-import com.warpexchange.engine.TradingEngine;
+// 被测试的 Bean 类型
 import com.warpexchange.quotation.QuotationService;
 import com.warpexchange.sequencer.Sequencer;
 // JUnit 测试注解
@@ -12,13 +11,14 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 
-// 断言：相等 / 非空 / 同一实例
+// 断言：相等 / 非空 / 同一实例 / 为假
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
- * API 骨架测试：验证应用上下文能启动，定序器和引擎以单例 Bean 注册，配置项正确。
+ * API 骨架测试：验证应用上下文能启动，定序器、行情等 Bean 以单例注册，且不含本地引擎。
  */
 @SpringBootTest(classes = ApiApplication.class, webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class ApiApplicationTest {
@@ -35,28 +35,33 @@ class ApiApplicationTest {
     @Value("${server.port}")
     private int serverPort;
 
-    /** 定序器、交易引擎、行情服务和用户服务应作为单例 Bean 存在于上下文中。 */
+    /** 定序器、行情服务、用户服务、事件组件与引擎客户端应作为单例 Bean 存在于上下文中。 */
     @Test
-    void contextShouldExposeSequencerAndEngineAsSingletons() {
+    void contextShouldExposeCoreBeansAsSingletonsWithoutLocalEngine() {
         Sequencer sequencer = context.getBean(Sequencer.class);
-        TradingEngine engine = context.getBean(TradingEngine.class);
         QuotationService quotationService = context.getBean(QuotationService.class);
         UserService userService = context.getBean(UserService.class);
         EventStore eventStore = context.getBean(EventStore.class);
         EventProducer eventProducer = context.getBean(EventProducer.class);
+        EngineClient engineClient = context.getBean(EngineClient.class);
+        TradeEventConsumer tradeEventConsumer = context.getBean(TradeEventConsumer.class);
 
         assertNotNull(sequencer);
-        assertNotNull(engine);
         assertNotNull(quotationService);
         assertNotNull(userService);
         assertNotNull(eventStore);
         assertNotNull(eventProducer);
+        assertNotNull(engineClient);
+        assertNotNull(tradeEventConsumer);
         assertSame(sequencer, context.getBean(Sequencer.class));
-        assertSame(engine, context.getBean(TradingEngine.class));
         assertSame(quotationService, context.getBean(QuotationService.class));
         assertSame(userService, context.getBean(UserService.class));
         assertSame(eventStore, context.getBean(EventStore.class));
         assertSame(eventProducer, context.getBean(EventProducer.class));
+        assertSame(engineClient, context.getBean(EngineClient.class));
+        assertSame(tradeEventConsumer, context.getBean(TradeEventConsumer.class));
+        // API 进程内不再有本地交易引擎 Bean
+        assertFalse(context.containsBean("tradingEngine"));
     }
 
     /** application.yml 中的应用名和端口配置正确。 */

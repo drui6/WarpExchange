@@ -2,8 +2,7 @@ package com.warpexchange.api;
 
 // JSON 序列化工具：把行情快照对象转成 JSON 字符串
 import com.fasterxml.jackson.databind.ObjectMapper;
-// 引擎门面：读取买盘、卖盘
-import com.warpexchange.engine.TradingEngine;
+// 引擎查询客户端：快照中读取引擎盘口
 // 行情周期枚举：四种 K 线周期
 import com.warpexchange.quotation.KLineInterval;
 // 行情服务：最新成交价与 K 线查询
@@ -43,8 +42,8 @@ import java.util.concurrent.ConcurrentHashMap;
 @Component
 public class MarketWebSocketHandler extends TextWebSocketHandler {
 
-    /** 交易引擎：组装快照时读取买盘和卖盘。 */
-    private final TradingEngine tradingEngine;
+    /** 引擎查询客户端：组装快照时从独立引擎读取买盘和卖盘。 */
+    private final EngineClient engineClient;
     /** 行情服务：组装快照时读取最新价和四种周期 K 线。 */
     private final QuotationService quotationService;
     /** JSON 序列化器：把快照 Map 转成字符串。 */
@@ -56,12 +55,12 @@ public class MarketWebSocketHandler extends TextWebSocketHandler {
     /**
      * 创建行情推送处理器。
      *
-     * @param tradingEngine    交易引擎
+     * @param engineClient     引擎查询客户端
      * @param quotationService 行情服务
      */
-    public MarketWebSocketHandler(TradingEngine tradingEngine,
+    public MarketWebSocketHandler(EngineClient engineClient,
                                   QuotationService quotationService) {
-        this.tradingEngine = tradingEngine;
+        this.engineClient = engineClient;
         this.quotationService = quotationService;
     }
 
@@ -131,13 +130,12 @@ public class MarketWebSocketHandler extends TextWebSocketHandler {
      */
     private String snapshotJson() throws Exception {
         BigDecimal lastPrice = quotationService.getLastPrice();
+        ApiController.OrderBookView book = engineClient.orderBook();
         Map<String, Object> snapshot = Map.of(
                 "type", "market",
                 "lastPrice", lastPrice == null ? "" : ApiController.fmt(lastPrice),
-                "buyOrders", tradingEngine.getBuyBook().stream()
-                        .map(ApiController.OrderView::of).toList(),
-                "sellOrders", tradingEngine.getSellBook().stream()
-                        .map(ApiController.OrderView::of).toList(),
+                "buyOrders", book.buyOrders(),
+                "sellOrders", book.sellOrders(),
                 "klines", Map.of(
                         "SECOND", klineViews(KLineInterval.SECOND),
                         "MINUTE", klineViews(KLineInterval.MINUTE),

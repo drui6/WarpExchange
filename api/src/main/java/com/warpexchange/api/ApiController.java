@@ -1,16 +1,12 @@
 package com.warpexchange.api;
 
-// 公共模型：资产实体、资产类型、买卖方向、订单实体、订单状态
+// 公共模型：资产实体、资产类型、买卖方向、订单实体
 import com.warpexchange.common.AssetEntity;
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
-import com.warpexchange.common.OrderStatus;
 // 定序事件格式
 import com.warpexchange.common.event.SequencedEvent;
-// 引擎侧返回类型：成交记录、引擎门面
-import com.warpexchange.engine.MatchResult;
-import com.warpexchange.engine.TradingEngine;
 // 行情服务：K 线聚合结果和周期枚举
 import com.warpexchange.quotation.KLine;
 import com.warpexchange.quotation.KLineInterval;
@@ -34,20 +30,23 @@ import org.springframework.web.bind.annotation.RestController;
 import java.math.BigDecimal;
 // 列表接口
 import java.util.List;
-// Map 接口：简单 JSON 响应
+// Map 接口：异步受理响应与简单 JSON 响应
 import java.util.Map;
 
 /**
- * API 接口层：注册登录、资产、充值、下单、撤单、盘口。
+ * API 接口层：注册登录、资产、充值、下单、撤单、盘口与行情。
  *
  * <p>每道写请求走同一条流水线：验 token → 校验参数 →
- * 定序器发号 → 事件落库 → 同步发 Kafka → 引擎处理事件。
- * 参数校验是防毒事件的第一道墙：金额、价格、数量小于等于 0 的请求
+ * 定序器发号 → 事件落库 → 同步发 Kafka → 返回受理结果。
+ * API 进程内不再持有交易引擎，账本状态由独立引擎消费 Kafka 维护，
+ * 充值、下单、撤单都是异步受理，页面靠轮询与 WebSocket 快照看到最终结果。
+ *
+ * <p>参数校验是防毒事件的第一道墙：金额、价格、数量小于等于 0 的请求
  * 在这里就被拒，绝不进定序器，否则引擎抛异常会卡死整条事件链。
  *
- * <p>落库与发 Kafka 都在引擎处理之前：事件表是重启重放的账本源头，
+ * <p>落库与发 Kafka 都在返回受理之前：事件表是重启重放的账本源头，
  * Kafka 主题 sequenced-events 是下游消费的有序事件流；
- * 两者都确认后才更新内存状态，避免只改了账却丢了事件。
+ * 两者都确认后才算受理成功，避免只改了账却丢了事件。
  *
  * <p>返回给客户端的是 DTO 记录，不是内部实体，
  * 内部字段怎么改都不影响接口，密码哈希等敏感字段也不会漏出去。
@@ -60,41 +59,41 @@ public class ApiController {
     private final UserService userService;
     /** 定序器：给每个写请求发全局递增序号。 */
     private final Sequencer sequencer;
-    /** 交易引擎：处理事件、查资产订单盘口。 */
-    private final TradingEngine tradingEngine;
     /** 行情服务：接收成交 Tick 聚合 K 线，查最新价。 */
     private final QuotationService quotationService;
     /** 行情推送处理器：下单、撤单后广播最新快照给浏览器。 */
     private final MarketWebSocketHandler marketHandler;
-    /** 事件存储：定序后、处理前把事件落库，作为重启重放的账本源头。 */
+    /** 事件存储：定序后、发 Kafka 前把事件落库，作为重启重放的账本源头。 */
     private final EventStore eventStore;
     /** 事件生产者：事件落库后同步发往 Kafka，供下游消费。 */
     private final EventProducer eventProducer;
+    /** 引擎查询客户端：资产、订单、盘口向独立引擎进程读取。 */
+    private final EngineClient engineClient;
 
     /**
      * 创建接口控制器。
      *
      * @param userService      用户服务
      * @param sequencer        定序器
-     * @param tradingEngine    交易引擎
      * @param quotationService 行情服务
      * @param marketHandler    行情推送处理器
      * @param eventStore       事件存储
      * @param eventProducer    事件生产者
+     * @param engineClient     引擎查询客户端
      */
     public ApiController(UserService userService, Sequencer sequencer,
-                         TradingEngine tradingEngine,
                          QuotationService quotationService,
                          MarketWebSocketHandler marketHandler,
                          EventStore eventStore,
-                         EventProducer eventProducer) {
+                         EventProducer eventProducer,
+                         EngineClient engineClient) {
         this.userService = userService;
         this.sequencer = sequencer;
-        this.tradingEngine = tradingEngine;
         this.quotationService = quotationService;
         this.marketHandler = marketHandler;
         this.eventStore = eventStore;
         this.eventProducer = eventProducer;
+        this.engineClient = engineClient;
     }
 
     // ---------- 请求与响应 DTO ----------
@@ -136,64 +135,48 @@ public class ApiController {
      * @param frozen    冻结余额
      */
     public record AssetView(AssetType type, BigDecimal available, BigDecimal frozen) {
+        /** 反序列化入口：不管引擎给的字符串金额带多少尾零，都归一化后再持有。 */
+        public AssetView {
+            available = num(available);
+            frozen = num(frozen);
+        }
+
         /** 由资产实体转成视图，不暴露内部实体的其他细节。 */
         static AssetView of(AssetEntity asset) {
             return new AssetView(asset.getType(),
-                    num(asset.getAvailable()), num(asset.getFrozen()));
+                    asset.getAvailable(), asset.getFrozen());
         }
     }
 
     /**
      * 订单视图：返回给客户端的订单快照。
      *
-     * @param orderId           订单 ID
-     * @param userId            下单用户 ID
-     * @param direction         买卖方向
-     * @param price             限价价格
-     * @param quantity          下单总数量
-     * @param unfilledQuantity  剩余未成交数量
-     * @param status            订单状态名
-     * @param createdAt         创建时间（毫秒时间戳）
+     * @param orderId          订单 ID
+     * @param userId           下单用户 ID
+     * @param direction        买卖方向
+     * @param price            限价价格
+     * @param quantity         下单总数量
+     * @param unfilledQuantity 剩余未成交数量
+     * @param status           订单状态名
+     * @param createdAt        创建时间（毫秒时间戳）
      */
     public record OrderView(long orderId, long userId, Direction direction,
                             BigDecimal price, BigDecimal quantity,
                             BigDecimal unfilledQuantity, String status, long createdAt) {
+        /** 反序列化入口：金额与数量统一去尾零，避免 DECIMAL(36,18) 的 18 位零透传到页面。 */
+        public OrderView {
+            price = num(price);
+            quantity = num(quantity);
+            unfilledQuantity = num(unfilledQuantity);
+        }
+
         /** 由订单实体转成视图。 */
         static OrderView of(OrderEntity order) {
             return new OrderView(order.getOrderId(), order.getUserId(),
-                    order.getDirection(), num(order.getPrice()), num(order.getQuantity()),
-                    num(order.getUnfilledQuantity()), order.getStatus().name(),
+                    order.getDirection(), order.getPrice(), order.getQuantity(),
+                    order.getUnfilledQuantity(), order.getStatus().name(),
                     order.getCreatedAt());
         }
-    }
-
-    /**
-     * 成交视图：返回给客户端的一笔成交记录。
-     *
-     * @param takerOrderId 主动吃单的订单 ID
-     * @param makerOrderId 被动挂单的订单 ID
-     * @param price        成交价
-     * @param quantity     成交数量
-     */
-    public record MatchView(long takerOrderId, long makerOrderId,
-                            BigDecimal price, BigDecimal quantity) {
-        /** 由撮合结果转成视图。 */
-        static MatchView of(MatchResult match) {
-            return new MatchView(match.takerOrder().getOrderId(),
-                    match.makerOrder().getOrderId(),
-                    num(match.price()), num(match.quantity()));
-        }
-    }
-
-    /**
-     * 下单响应：是否成功、订单快照和本次成交列表。
-     *
-     * @param success 下单是否成功（余额不足为 false）
-     * @param order   创建的订单，失败时为 null
-     * @param matches 本次成交列表，无成交为空列表
-     */
-    public record CreateOrderResponse(boolean success, OrderView order,
-                                      List<MatchView> matches) {
     }
 
     /**
@@ -241,22 +224,20 @@ public class ApiController {
     @GetMapping("/assets")
     public List<AssetView> assets(@RequestHeader(value = "Authorization", required = false)
                                   String authorization) {
-        long userId = requireUserId(authorization);
-        return tradingEngine.getAssets(userId).values().stream()
-                .map(AssetView::of).toList();
+        return engineClient.assets(requireUserId(authorization));
     }
 
     /**
-     * 充值：校验参数 → 定序发号 → 引擎处理事件。
+     * 充值：校验参数 → 定序发号 → 落库 → 发 Kafka，异步受理。
      *
      * @param authorization 请求头 Authorization: Bearer token
      * @param request       资产类型和金额
-     * @return 充值后的资产视图列表
+     * @return 受理标记与事件序号
      */
     @PostMapping("/deposit")
-    public List<AssetView> deposit(@RequestHeader(value = "Authorization", required = false)
-                                   String authorization,
-                                   @RequestBody DepositRequest request) {
+    public Map<String, Object> deposit(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestBody DepositRequest request) {
         long userId = requireUserId(authorization);
         if (request.assetType() == null) {
             throw new IllegalArgumentException("assetType is required");
@@ -264,25 +245,24 @@ public class ApiController {
         requirePositive(request.amount(), "amount");
         SequencedEvent event = sequencer.sequenceDeposit(
                 userId, request.assetType(), request.amount());
-        // 先落库再处理：事件表是账本源头，重启后靠它重放恢复
+        // 先落库再发 Kafka：事件表是账本源头，重启后靠它重放恢复
         eventStore.save(event);
-        // 同步发 Kafka，确认后才继续处理，避免下游缺号
+        // 同步发 Kafka，确认后才返回受理，避免下游缺号
         eventProducer.send(event);
-        tradingEngine.processEvent(event);
-        return assets(authorization);
+        return Map.of("accepted", true, "sequenceId", event.sequenceId());
     }
 
     // ---------- 下单撤单 ----------
 
     /**
-     * 下单：校验参数 → 定序发号 → 引擎处理事件（建单冻结、撮合、清算）。
+     * 下单：校验参数 → 定序发号 → 落库 → 发 Kafka，异步受理。
      *
      * @param authorization 请求头 Authorization: Bearer token
      * @param request       买卖方向、价格、数量
-     * @return 下单结果：是否成功、订单快照、成交列表
+     * @return 受理标记与事件序号
      */
     @PostMapping("/orders")
-    public CreateOrderResponse createOrder(
+    public Map<String, Object> createOrder(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @RequestBody CreateOrderRequest request) {
         long userId = requireUserId(authorization);
@@ -293,52 +273,39 @@ public class ApiController {
         requirePositive(request.quantity(), "quantity");
         SequencedEvent event = sequencer.sequenceCreateOrder(
                 userId, request.direction(), request.price(), request.quantity());
-        // 先落库再处理：事件表是账本源头，重启后靠它重放恢复
+        // 先落库再发 Kafka：事件表是账本源头，重启后靠它重放恢复
         eventStore.save(event);
-        // 同步发 Kafka，确认后才继续处理，避免下游缺号
+        // 同步发 Kafka，确认后才返回受理，避免下游缺号
         eventProducer.send(event);
-        TradingEngine.ProcessResult result = tradingEngine.processEvent(event);
-        // 成交喂行情系统攒 K 线，时间用事件时间保证重放一致
-        for (MatchResult match : result.matches()) {
-            quotationService.onTick(new QuotationService.Tick(
-                    match.price(), match.quantity(), event.createdAt()));
-        }
-        TradingEngine.CreateOrderResult orderResult = result.orderResult();
-        // 下单可能改变盘口和成交价，处理完立刻推给所有在线页面
+        // 下单可能改变盘口，通知在线页面拉最新引擎快照
         marketHandler.broadcast();
-        return new CreateOrderResponse(orderResult.success(),
-                orderResult.success() ? OrderView.of(orderResult.order()) : null,
-                result.matches().stream().map(MatchView::of).toList());
+        return Map.of("accepted", true, "sequenceId", event.sequenceId());
     }
 
     /**
-     * 撤单：只能撤自己的活动订单，成功则解冻剩余资产。
+     * 撤单：先向引擎确认订单是否仍活动，再定序发号 → 落库 → 发 Kafka，异步受理。
      *
      * @param authorization 请求头 Authorization: Bearer token
      * @param orderId       要撤的订单 ID
-     * @return 订单 ID 和撤单是否成功
+     * @return 订单 ID、是否受理撤单与事件序号
      */
     @PostMapping("/orders/{orderId}/cancel")
     public Map<String, Object> cancelOrder(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @PathVariable long orderId) {
         long userId = requireUserId(authorization);
-        // 先记住这个订单对象，撤单结果看它的最终状态。
-        // 不能简单判断"订单是否已不在活动名单"：撤不存在或别人的订单时，
-        // noneMatch 会因为根本没这个订单而误报成功。
-        OrderEntity target = tradingEngine.getOrders(userId).stream()
-                .filter(order -> order.getOrderId() == orderId)
-                .findFirst().orElse(null);
+        // 查引擎里当前用户是否还有这笔活动订单，避免对不存在或别人的订单也发撤单事件
+        boolean active = engineClient.orders(userId).stream()
+                .anyMatch(order -> order.orderId() == orderId);
         SequencedEvent event = sequencer.sequenceCancelOrder(userId, orderId);
-        // 先落库再处理：事件表是账本源头，重启后靠它重放恢复
+        // 先落库再发 Kafka：事件表是账本源头，重启后靠它重放恢复
         eventStore.save(event);
-        // 同步发 Kafka，确认后才继续处理，避免下游缺号
+        // 同步发 Kafka，确认后才返回受理，避免下游缺号
         eventProducer.send(event);
-        tradingEngine.processEvent(event);
-        boolean cancelled = target != null && target.getStatus() == OrderStatus.CANCELLED;
-        // 撤单会改变盘口，处理完立刻推给所有在线页面
+        // 撤单会改变盘口，通知在线页面拉最新引擎快照
         marketHandler.broadcast();
-        return Map.of("orderId", orderId, "cancelled", cancelled);
+        return Map.of("orderId", orderId, "cancelled", active,
+                "sequenceId", event.sequenceId());
     }
 
     /**
@@ -350,8 +317,7 @@ public class ApiController {
     @GetMapping("/orders")
     public List<OrderView> orders(@RequestHeader(value = "Authorization", required = false)
                                   String authorization) {
-        long userId = requireUserId(authorization);
-        return tradingEngine.getOrders(userId).stream().map(OrderView::of).toList();
+        return engineClient.orders(requireUserId(authorization));
     }
 
     // ---------- 盘口（公开） ----------
@@ -363,9 +329,7 @@ public class ApiController {
      */
     @GetMapping("/orderbook")
     public OrderBookView orderBook() {
-        return new OrderBookView(
-                tradingEngine.getBuyBook().stream().map(OrderView::of).toList(),
-                tradingEngine.getSellBook().stream().map(OrderView::of).toList());
+        return engineClient.orderBook();
     }
 
     // ---------- 行情（公开） ----------
