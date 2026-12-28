@@ -1,0 +1,21 @@
+# 行情系统独立进程配置：消费成交、聚合 K 线、写 Redis 快照
+spring:
+  application:
+    name: warp-quotation
+  # Kafka 消费者：随机消费组保证每次重启从头重放全部成交重建 K 线
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: quotation-${random.uuid}
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+  # Redis：快照存储与 market-updated 频道通知
+  data:
+    redis:
+      host: localhost
+      port: 6379
+
+# 进程端口：仅用于健康检查，快照与推送走 Redis
+server:
+  port: 8083
