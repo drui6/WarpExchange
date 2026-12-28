@@ -40,13 +40,14 @@ public class EngineQueryController {
     }
 
     /**
-     * 资产视图：金额转字符串避免 JSON 浮点精度问题。
+     * 资产视图：金额转字符串避免 JSON 浮点精度问题，
+     * 字段名 type 与 API 现有 AssetView 对齐，页面无需改动。
      *
-     * @param assetType 资产类型名（USD / BTC）
+     * @param type      资产类型名（USD / BTC）
      * @param available 可用余额
      * @param frozen    冻结余额
      */
-    public record AssetView(String assetType, String available, String frozen) {
+    public record AssetView(String type, String available, String frozen) {
     }
 
     /**

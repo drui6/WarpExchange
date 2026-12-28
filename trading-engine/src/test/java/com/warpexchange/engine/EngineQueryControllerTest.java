@@ -119,7 +119,7 @@ class EngineQueryControllerTest {
         assertFalse(body.contains("000000000000000000"), body);
         JsonNode assets = MAPPER.readTree(body);
         assertEquals(2, assets.size());
-        assertEquals("USD", assets.get(0).get("assetType").asText());
+        assertEquals("USD", assets.get(0).get("type").asText());
         assertEquals("75000", assets.get(0).get("available").asText());
         assertEquals("25000", assets.get(0).get("frozen").asText());
     }
