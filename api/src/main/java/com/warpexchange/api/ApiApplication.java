@@ -1,5 +1,7 @@
 package com.warpexchange.api;
 
+// 定序事件格式：启动重放时读取
+import com.warpexchange.common.event.SequencedEvent;
 // 引擎门面与定序器：作为单例 Bean 注册
 import com.warpexchange.engine.TradingEngine;
 // 行情服务：聚合 K 线
@@ -17,6 +19,10 @@ import org.springframework.context.annotation.Bean;
  * 请求流程是 校验 → 定序发号 → 引擎处理事件，一步不省。
  * 中间件装好后，定序事件改走 Kafka 投递到独立引擎进程，
  * 这里的 Controller 代码不用改，只换投递实现。
+ *
+ * <p>事件落库后，定序器和引擎都支持重启恢复：
+ * 定序器从事件表最大序号续号，引擎启动时重放全部历史事件
+ * 重建资产、订单与 K 线，内存状态丢了也不怕。
  */
 @SpringBootApplication
 public class ApiApplication {
@@ -30,16 +36,36 @@ public class ApiApplication {
         SpringApplication.run(ApiApplication.class, args);
     }
 
-    /** 定序器单例：全系统一个发号窗口。 */
+    /**
+     * 定序器：重启后从已落库最大序号续号，不重号。
+     *
+     * @param eventStore 事件存储，用于查询已落库的最大序号
+     * @return 定序器单例
+     */
     @Bean
-    public Sequencer sequencer() {
-        return new Sequencer();
+    public Sequencer sequencer(EventStore eventStore) {
+        return new Sequencer(eventStore.maxSequenceId());
     }
 
-    /** 交易引擎单例：内存账本和订单簿都在它里面。 */
+    /**
+     * 交易引擎：创建时重放全部历史事件，恢复资产、订单与行情。
+     *
+     * @param eventStore       事件存储，提供按序号升序的历史事件
+     * @param quotationService 行情服务，重放成交时同步喂 Tick 重建 K 线
+     * @return 恢复好状态的交易引擎单例
+     */
     @Bean
-    public TradingEngine tradingEngine() {
-        return new TradingEngine();
+    public TradingEngine tradingEngine(EventStore eventStore,
+                                       QuotationService quotationService) {
+        TradingEngine engine = new TradingEngine();
+        for (SequencedEvent event : eventStore.loadAll()) {
+            TradingEngine.ProcessResult result = engine.processEvent(event);
+            // 重放成交也要喂行情，K 线才能和重启前一致
+            result.matches().forEach(match -> quotationService.onTick(
+                    new QuotationService.Tick(match.price(), match.quantity(),
+                            event.createdAt())));
+        }
+        return engine;
     }
 
     /** 行情服务单例：聚合 K 线。 */

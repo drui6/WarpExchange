@@ -53,6 +53,8 @@ class ApiControllerTest {
     private QuotationService quotationService;
     /** 行情推送处理器，每个测试重新创建。 */
     private MarketWebSocketHandler marketHandler;
+    /** 事件存储，每个测试重新创建，与用户服务共用同一个内存库。 */
+    private EventStore eventStore;
     /** 模拟的浏览器 WebSocket 会话，用来验证推送是否触发。 */
     private WebSocketSession marketSession;
     /** 模拟 HTTP 请求的 MockMvc。 */
@@ -65,7 +67,9 @@ class ApiControllerTest {
     /** 每个测试前重建控制器和依赖，并注册 alice、bob 两个用户拿到 token。 */
     @BeforeEach
     void setUp() throws Exception {
-        userService = new UserService(TestDatabase.newJdbcTemplate());
+        var jdbcTemplate = TestDatabase.newJdbcTemplate();
+        userService = new UserService(jdbcTemplate);
+        eventStore = new EventStore(jdbcTemplate);
         sequencer = new Sequencer();
         engine = new TradingEngine();
         quotationService = new QuotationService();
@@ -76,7 +80,7 @@ class ApiControllerTest {
         marketHandler.afterConnectionEstablished(marketSession);
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new ApiController(userService, sequencer, engine,
-                        quotationService, marketHandler))
+                        quotationService, marketHandler, eventStore))
                 .build();
         userService.register("alice@example.com", "secret123");
         userService.register("bob@example.com", "secret123");
@@ -438,5 +442,25 @@ class ApiControllerTest {
         long orderId = created.get("order").get("orderId").asLong();
         postJson("/api/orders/" + orderId + "/cancel", aliceToken, null, 200);
         verify(marketSession, times(3)).sendMessage(any(TextMessage.class));
+    }
+
+    /** 三个写接口都在处理前把事件落库，非法请求不落库。 */
+    @Test
+    void writeEndpointsShouldPersistSequencedEventsBeforeProcessing() throws Exception {
+        postJson("/api/deposit", aliceToken, "{\"assetType\":\"USD\",\"amount\":60000}", 200);
+        JsonNode created = postJson("/api/orders", aliceToken,
+                "{\"direction\":\"BUY\",\"price\":59000,\"quantity\":1}", 200);
+        long orderId = created.get("order").get("orderId").asLong();
+        postJson("/api/orders/" + orderId + "/cancel", aliceToken, null, 200);
+        // 非法金额在 Controller 就被拒，不消耗序号也不落库
+        postJson("/api/deposit", aliceToken, "{\"assetType\":\"USD\",\"amount\":0}", 400);
+
+        var events = eventStore.loadAll();
+        assertEquals(3, events.size());
+        assertEquals("DEPOSIT", events.get(0).type().name());
+        assertEquals("CREATE_ORDER", events.get(1).type().name());
+        assertEquals("CANCEL_ORDER", events.get(2).type().name());
+        assertEquals(3, eventStore.maxSequenceId());
+        assertEquals(events.get(1).sequenceId(), events.get(1).orderId());
     }
 }

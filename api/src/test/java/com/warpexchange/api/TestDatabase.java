@@ -41,6 +41,22 @@ final class TestDatabase {
                 )""");
         // 1 号留给负债账户，用户 ID 从 2 开始
         jdbcTemplate.execute("ALTER TABLE users ALTER COLUMN id RESTART WITH 2");
+        // 定序事件表：结构与主 schema.sql 一致，供 EventStore 与重放测试使用
+        jdbcTemplate.execute("""
+                CREATE TABLE sequenced_events (
+                    sequence_id BIGINT NOT NULL,
+                    previous_id BIGINT NOT NULL,
+                    created_at BIGINT NOT NULL,
+                    type VARCHAR(32) NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    order_id BIGINT NULL,
+                    direction VARCHAR(8) NULL,
+                    price DECIMAL(36, 18) NULL,
+                    quantity DECIMAL(36, 18) NULL,
+                    asset_type VARCHAR(8) NULL,
+                    amount DECIMAL(36, 18) NULL,
+                    PRIMARY KEY (sequence_id)
+                )""");
         return jdbcTemplate;
     }
 }
