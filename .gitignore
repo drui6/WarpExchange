@@ -1,0 +1,10 @@
+# Maven 构建产物
+target/
+
+# 运行日志
+*.log
+
+# IDE 配置
+.idea/
+*.iml
+.vscode/
