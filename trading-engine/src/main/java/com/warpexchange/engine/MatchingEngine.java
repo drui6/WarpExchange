@@ -1,0 +1,119 @@
+package com.warpexchange.engine;
+
+import com.warpexchange.common.Direction;
+import com.warpexchange.common.OrderEntity;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+/**
+ * 撮合引擎：维护订单簿，把买卖单配对成交。
+ *
+ * <p>订单簿两排队伍：
+ * <ul>
+ *   <li>买盘：出价高的排前面，同价先来先成交；</li>
+ *   <li>卖盘：要价低的排前面，同价先来先成交。</li>
+ * </ul>
+ * 这叫价格优先、时间优先，是交易所公平性的核心规则。
+ *
+ * <p>新订单叫 Taker（主动吃单），挂在簿上的叫 Maker（被动挂单）。
+ * Taker 先去对手盘从队头开始吃：价格够就以 Maker 的价格成交，
+ * 吃完一个再吃下一个；价格不够或对手盘空了，
+ * 剩余部分转 Maker 挂进自己的盘排队。
+ *
+ * <p>数据结构用 TreeMap（红黑树）：插入、删除、取队头都是 O(logN)，
+ * 排序规则写在 Comparator 里，业务代码因此很简单。
+ *
+ * <p>本类只算撮合结果并更新订单的未成交量，不动资产。
+ * 划账由清算系统拿着撮合结果去做。
+ */
+public class MatchingEngine {
+
+    /** 订单簿排序键：价格 + 定序号。定序号保证同价时先来先成交。 */
+    private record OrderKey(BigDecimal price, long sequenceId) {
+    }
+
+    /** 买盘：价格从高到低，同价定序号从小到大。 */
+    private final TreeMap<OrderKey, OrderEntity> buyBook = new TreeMap<>(
+            Comparator.comparing(OrderKey::price, Comparator.reverseOrder())
+                    .thenComparingLong(OrderKey::sequenceId));
+
+    /** 卖盘：价格从低到高，同价定序号从小到大。 */
+    private final TreeMap<OrderKey, OrderEntity> sellBook = new TreeMap<>(
+            Comparator.comparing(OrderKey::price)
+                    .thenComparingLong(OrderKey::sequenceId));
+
+    /**
+     * 处理一笔新订单：先撮合，吃不完的挂进订单簿。
+     *
+     * @param taker 新订单（资产已冻结、已登记活动名单）
+     * @return 撮合结果列表，可能为空（没配上）、一笔或多笔（大单吃多个小单）
+     */
+    public List<MatchResult> processOrder(OrderEntity taker) {
+        List<MatchResult> results = new ArrayList<>();
+        // 对手盘：买单去卖盘找，卖单去买盘找
+        TreeMap<OrderKey, OrderEntity> opponentBook =
+                taker.getDirection() == Direction.BUY ? sellBook : buyBook;
+
+        while (taker.getUnfilledQuantity().signum() > 0 && !opponentBook.isEmpty()) {
+            // 对手盘队头：卖盘最低价，或买盘最高价
+            Map.Entry<OrderKey, OrderEntity> first = opponentBook.firstEntry();
+            OrderEntity maker = first.getValue();
+
+            // 价格交叉检查：买单出价必须 >= 卖单要价才成交，反之亦然。
+            // BigDecimal 比较必须用 compareTo，不能用 equals，
+            // 因为 1.2 和 1.20 数值相等但 equals 判不等。
+            boolean priceCrossed = taker.getDirection() == Direction.BUY
+                    ? taker.getPrice().compareTo(maker.getPrice()) >= 0
+                    : taker.getPrice().compareTo(maker.getPrice()) <= 0;
+            if (!priceCrossed) {
+                break;
+            }
+
+            // 成交量取两者未成交量的较小值，成交价用 maker 的价格
+            BigDecimal quantity = taker.getUnfilledQuantity().min(maker.getUnfilledQuantity());
+            BigDecimal price = maker.getPrice();
+            taker.fill(quantity);
+            maker.fill(quantity);
+            results.add(new MatchResult(taker, maker, price, quantity));
+
+            // maker 吃完了就移出订单簿，继续吃下一个
+            if (maker.getUnfilledQuantity().signum() == 0) {
+                opponentBook.pollFirstEntry();
+            }
+        }
+
+        // taker 还剩未成交量：挂进自己的盘排队，等对手来吃
+        if (taker.getUnfilledQuantity().signum() > 0) {
+            TreeMap<OrderKey, OrderEntity> ownBook =
+                    taker.getDirection() == Direction.BUY ? buyBook : sellBook;
+            ownBook.put(new OrderKey(taker.getPrice(), taker.getSequenceId()), taker);
+        }
+        return results;
+    }
+
+    /**
+     * 撤单时把订单从订单簿摘下来。
+     *
+     * @return true 摘到了；false 簿上没有（可能已完全成交）
+     */
+    public boolean removeFromBook(OrderEntity order) {
+        TreeMap<OrderKey, OrderEntity> book =
+                order.getDirection() == Direction.BUY ? buyBook : sellBook;
+        return book.remove(new OrderKey(order.getPrice(), order.getSequenceId())) != null;
+    }
+
+    /** 买盘快照：按排队顺序的订单列表，供 API 显示盘口。 */
+    public List<OrderEntity> getBuyBook() {
+        return List.copyOf(buyBook.values());
+    }
+
+    /** 卖盘快照：按排队顺序的订单列表，供 API 显示盘口。 */
+    public List<OrderEntity> getSellBook() {
+        return List.copyOf(sellBook.values());
+    }
+}
