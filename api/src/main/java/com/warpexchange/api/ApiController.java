@@ -60,22 +60,27 @@ public class ApiController {
     private final TradingEngine tradingEngine;
     /** 行情服务：接收成交 Tick 聚合 K 线，查最新价。 */
     private final QuotationService quotationService;
+    /** 行情推送处理器：下单、撤单后广播最新快照给浏览器。 */
+    private final MarketWebSocketHandler marketHandler;
 
     /**
      * 创建接口控制器。
      *
-     * @param userService     用户服务
-     * @param sequencer       定序器
-     * @param tradingEngine   交易引擎
+     * @param userService      用户服务
+     * @param sequencer        定序器
+     * @param tradingEngine    交易引擎
      * @param quotationService 行情服务
+     * @param marketHandler    行情推送处理器
      */
     public ApiController(UserService userService, Sequencer sequencer,
                          TradingEngine tradingEngine,
-                         QuotationService quotationService) {
+                         QuotationService quotationService,
+                         MarketWebSocketHandler marketHandler) {
         this.userService = userService;
         this.sequencer = sequencer;
         this.tradingEngine = tradingEngine;
         this.quotationService = quotationService;
+        this.marketHandler = marketHandler;
     }
 
     // ---------- 请求与响应 DTO ----------
@@ -275,6 +280,8 @@ public class ApiController {
                     match.price(), match.quantity(), event.createdAt()));
         }
         TradingEngine.CreateOrderResult orderResult = result.orderResult();
+        // 下单可能改变盘口和成交价，处理完立刻推给所有在线页面
+        marketHandler.broadcast();
         return new CreateOrderResponse(orderResult.success(),
                 orderResult.success() ? OrderView.of(orderResult.order()) : null,
                 result.matches().stream().map(MatchView::of).toList());
@@ -301,6 +308,8 @@ public class ApiController {
         SequencedEvent event = sequencer.sequenceCancelOrder(userId, orderId);
         tradingEngine.processEvent(event);
         boolean cancelled = target != null && target.getStatus() == OrderStatus.CANCELLED;
+        // 撤单会改变盘口，处理完立刻推给所有在线页面
+        marketHandler.broadcast();
         return Map.of("orderId", orderId, "cancelled", cancelled);
     }
 

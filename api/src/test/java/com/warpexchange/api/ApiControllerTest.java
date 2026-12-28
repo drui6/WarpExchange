@@ -15,11 +15,20 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+// WebSocket 文本消息与会话：验证下单、撤单后触发推送
+import org.springframework.web.socket.TextMessage;
+import org.springframework.web.socket.WebSocketSession;
 
 // 断言：相等 / 为假 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+// Mockito：模拟 WebSocket 会话并验证发送次数
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 // MockMvc 请求构造与结果断言
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -42,6 +51,10 @@ class ApiControllerTest {
     private TradingEngine engine;
     /** 行情服务，每个测试重新创建。 */
     private QuotationService quotationService;
+    /** 行情推送处理器，每个测试重新创建。 */
+    private MarketWebSocketHandler marketHandler;
+    /** 模拟的浏览器 WebSocket 会话，用来验证推送是否触发。 */
+    private WebSocketSession marketSession;
     /** 模拟 HTTP 请求的 MockMvc。 */
     private MockMvc mockMvc;
     /** 预注册的卖家 alice 的登录 token。 */
@@ -51,13 +64,19 @@ class ApiControllerTest {
 
     /** 每个测试前重建控制器和依赖，并注册 alice、bob 两个用户拿到 token。 */
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
         userService = new UserService();
         sequencer = new Sequencer();
         engine = new TradingEngine();
         quotationService = new QuotationService();
+        marketHandler = new MarketWebSocketHandler(engine, quotationService);
+        // 模拟一个在线页面连上行情推送，建立连接时会先收到一份初始快照
+        marketSession = mock(WebSocketSession.class);
+        when(marketSession.isOpen()).thenReturn(true);
+        marketHandler.afterConnectionEstablished(marketSession);
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new ApiController(userService, sequencer, engine, quotationService))
+                .standaloneSetup(new ApiController(userService, sequencer, engine,
+                        quotationService, marketHandler))
                 .build();
         userService.register("alice@example.com", "secret123");
         userService.register("bob@example.com", "secret123");
@@ -398,5 +417,26 @@ class ApiControllerTest {
         String body = result.getResponse().getContentAsString();
         assertFalse(body.contains("passwordHash"));
         assertFalse(body.contains("secret123"));
+    }
+
+    /** 下单和撤单各广播一次快照；充值和参数校验失败不广播。 */
+    @Test
+    void createAndCancelOrderShouldBroadcastMarketSnapshot() throws Exception {
+        // 连接建立时已推过一份初始快照
+        verify(marketSession, times(1)).sendMessage(any(TextMessage.class));
+
+        // 充值不改变盘口和行情，不广播
+        postJson("/api/deposit", aliceToken, "{\"assetType\":\"USD\",\"amount\":60000}", 200);
+        verify(marketSession, times(1)).sendMessage(any(TextMessage.class));
+
+        // 下单后广播一次
+        JsonNode created = postJson("/api/orders", aliceToken,
+                "{\"direction\":\"BUY\",\"price\":59000,\"quantity\":1}", 200);
+        verify(marketSession, times(2)).sendMessage(any(TextMessage.class));
+
+        // 撤单后再广播一次
+        long orderId = created.get("order").get("orderId").asLong();
+        postJson("/api/orders/" + orderId + "/cancel", aliceToken, null, 200);
+        verify(marketSession, times(3)).sendMessage(any(TextMessage.class));
     }
 }
