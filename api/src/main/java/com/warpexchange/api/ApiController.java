@@ -11,6 +11,10 @@ import com.warpexchange.common.event.SequencedEvent;
 // 引擎侧返回类型：成交记录、引擎门面
 import com.warpexchange.engine.MatchResult;
 import com.warpexchange.engine.TradingEngine;
+// 行情服务：K 线聚合结果和周期枚举
+import com.warpexchange.quotation.KLine;
+import com.warpexchange.quotation.KLineInterval;
+import com.warpexchange.quotation.QuotationService;
 // 定序器：给写请求发号
 import com.warpexchange.sequencer.Sequencer;
 // Spring Web 注解与 HTTP 响应类型
@@ -23,6 +27,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 // 金额类型
@@ -53,19 +58,24 @@ public class ApiController {
     private final Sequencer sequencer;
     /** 交易引擎：处理事件、查资产订单盘口。 */
     private final TradingEngine tradingEngine;
+    /** 行情服务：接收成交 Tick 聚合 K 线，查最新价。 */
+    private final QuotationService quotationService;
 
     /**
      * 创建接口控制器。
      *
-     * @param userService    用户服务
-     * @param sequencer      定序器
-     * @param tradingEngine  交易引擎
+     * @param userService     用户服务
+     * @param sequencer       定序器
+     * @param tradingEngine   交易引擎
+     * @param quotationService 行情服务
      */
     public ApiController(UserService userService, Sequencer sequencer,
-                         TradingEngine tradingEngine) {
+                         TradingEngine tradingEngine,
+                         QuotationService quotationService) {
         this.userService = userService;
         this.sequencer = sequencer;
         this.tradingEngine = tradingEngine;
+        this.quotationService = quotationService;
     }
 
     // ---------- 请求与响应 DTO ----------
@@ -259,6 +269,11 @@ public class ApiController {
         SequencedEvent event = sequencer.sequenceCreateOrder(
                 userId, request.direction(), request.price(), request.quantity());
         TradingEngine.ProcessResult result = tradingEngine.processEvent(event);
+        // 成交喂行情系统攒 K 线，时间用事件时间保证重放一致
+        for (MatchResult match : result.matches()) {
+            quotationService.onTick(new QuotationService.Tick(
+                    match.price(), match.quantity(), event.createdAt()));
+        }
         TradingEngine.CreateOrderResult orderResult = result.orderResult();
         return new CreateOrderResponse(orderResult.success(),
                 orderResult.success() ? OrderView.of(orderResult.order()) : null,
@@ -314,6 +329,57 @@ public class ApiController {
         return new OrderBookView(
                 tradingEngine.getBuyBook().stream().map(OrderView::of).toList(),
                 tradingEngine.getSellBook().stream().map(OrderView::of).toList());
+    }
+
+    // ---------- 行情（公开） ----------
+
+    /**
+     * K 线视图：返回给客户端的一根 K 线。
+     *
+     * @param startTime  桶起始时间戳
+     * @param open       开盘价
+     * @param high       最高价
+     * @param low        最低价
+     * @param close      收盘价
+     * @param volume     成交量
+     * @param tradeCount 成交笔数
+     */
+    public record KLineView(long startTime, BigDecimal open, BigDecimal high,
+                            BigDecimal low, BigDecimal close, BigDecimal volume,
+                            long tradeCount) {
+        /** 由行情服务的 K 线转成视图。 */
+        static KLineView of(KLine kLine) {
+            return new KLineView(kLine.getStartTime(), kLine.getOpen(),
+                    kLine.getHigh(), kLine.getLow(), kLine.getClose(),
+                    kLine.getVolume(), kLine.getTradeCount());
+        }
+    }
+
+    /**
+     * 查询 K 线：公开接口，按周期取最近 limit 根，按时间从旧到新。
+     *
+     * @param interval K 线周期，默认 MINUTE
+     * @param limit    最多返回根数，默认 100，范围限制在 1~1000
+     * @return K 线视图列表
+     */
+    @GetMapping("/klines")
+    public List<KLineView> kLines(
+            @RequestParam(defaultValue = "MINUTE") KLineInterval interval,
+            @RequestParam(defaultValue = "100") int limit) {
+        return quotationService.getKLines(interval, Math.min(Math.max(limit, 1), 1000))
+                .stream().map(KLineView::of).toList();
+    }
+
+    /**
+     * 查询最新行情：公开接口，返回交易对和最新成交价（没成交过时为空字符串）。
+     *
+     * @return 交易对与最新成交价
+     */
+    @GetMapping("/ticker")
+    public Map<String, Object> ticker() {
+        BigDecimal lastPrice = quotationService.getLastPrice();
+        return Map.of("symbol", "BTC/USD",
+                "lastPrice", lastPrice == null ? "" : lastPrice.toPlainString());
     }
 
     // ---------- 工具与异常 ----------

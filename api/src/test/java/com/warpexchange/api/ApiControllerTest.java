@@ -3,8 +3,9 @@ package com.warpexchange.api;
 // JSON 解析工具：把响应体读成树
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-// 被测依赖：交易引擎与定序器
+// 被测依赖：交易引擎、行情服务与定序器
 import com.warpexchange.engine.TradingEngine;
+import com.warpexchange.quotation.QuotationService;
 import com.warpexchange.sequencer.Sequencer;
 // JUnit 测试注解
 import org.junit.jupiter.api.BeforeEach;
@@ -39,6 +40,8 @@ class ApiControllerTest {
     private Sequencer sequencer;
     /** 交易引擎，每个测试重新创建。 */
     private TradingEngine engine;
+    /** 行情服务，每个测试重新创建。 */
+    private QuotationService quotationService;
     /** 模拟 HTTP 请求的 MockMvc。 */
     private MockMvc mockMvc;
     /** 预注册的卖家 alice 的登录 token。 */
@@ -52,8 +55,9 @@ class ApiControllerTest {
         userService = new UserService();
         sequencer = new Sequencer();
         engine = new TradingEngine();
+        quotationService = new QuotationService();
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new ApiController(userService, sequencer, engine))
+                .standaloneSetup(new ApiController(userService, sequencer, engine, quotationService))
                 .build();
         userService.register("alice@example.com", "secret123");
         userService.register("bob@example.com", "secret123");
@@ -308,6 +312,77 @@ class ApiControllerTest {
         assertEquals(1, aliceOrders.size());
         assertEquals("BUY", aliceOrders.get(0).get("direction").asText());
         assertEquals(0, bobOrders.size());
+    }
+
+    /** 没有成交时 ticker 最新价为空字符串，K 线为空列表。 */
+    @Test
+    void tickerAndKLinesShouldBeEmptyBeforeAnyTrade() throws Exception {
+        JsonNode ticker = getJson("/api/ticker", null, 200);
+        assertEquals("BTC/USD", ticker.get("symbol").asText());
+        assertEquals("", ticker.get("lastPrice").asText());
+        assertEquals(0, getJson("/api/klines?interval=MINUTE", null, 200).size());
+    }
+
+    /** 成交后行情接口：ticker 显示最新成交价，K 线开高低收一致、成交量 1、笔数 1。 */
+    @Test
+    void kLinesShouldAggregateTicksFromMatches() throws Exception {
+        postJson("/api/deposit", aliceToken, "{\"assetType\":\"BTC\",\"amount\":1}", 200);
+        postJson("/api/deposit", bobToken, "{\"assetType\":\"USD\",\"amount\":61000}", 200);
+        postJson("/api/orders", aliceToken,
+                "{\"direction\":\"SELL\",\"price\":60000,\"quantity\":1}", 200);
+        postJson("/api/orders", bobToken,
+                "{\"direction\":\"BUY\",\"price\":61000,\"quantity\":1}", 200);
+
+        JsonNode ticker = getJson("/api/ticker", null, 200);
+        assertEquals("60000", ticker.get("lastPrice").asText());
+
+        JsonNode kLines = getJson("/api/klines?interval=MINUTE", null, 200);
+        assertEquals(1, kLines.size());
+        JsonNode kLine = kLines.get(0);
+        assertEquals(0, new java.math.BigDecimal("60000")
+                .compareTo(kLine.get("open").decimalValue()));
+        assertEquals(0, new java.math.BigDecimal("60000")
+                .compareTo(kLine.get("high").decimalValue()));
+        assertEquals(0, new java.math.BigDecimal("60000")
+                .compareTo(kLine.get("low").decimalValue()));
+        assertEquals(0, new java.math.BigDecimal("60000")
+                .compareTo(kLine.get("close").decimalValue()));
+        assertEquals(0, new java.math.BigDecimal("1")
+                .compareTo(kLine.get("volume").decimalValue()));
+        assertEquals(1, kLine.get("tradeCount").asLong());
+    }
+
+    /** 一单吃多档时每笔成交各喂一个 Tick，K 线聚合成开高低收与累计成交量。 */
+    @Test
+    void kLinesShouldRecordEveryMatchAsTickAndClampLimit() throws Exception {
+        // 卖家 bob 分两笔挂 60000 和 61000，各 1 BTC；买家 alice 充 124000 USD（62000 × 2）
+        postJson("/api/deposit", bobToken, "{\"assetType\":\"BTC\",\"amount\":2}", 200);
+        postJson("/api/deposit", aliceToken, "{\"assetType\":\"USD\",\"amount\":124000}", 200);
+        postJson("/api/orders", bobToken,
+                "{\"direction\":\"SELL\",\"price\":60000,\"quantity\":1}", 200);
+        postJson("/api/orders", bobToken,
+                "{\"direction\":\"SELL\",\"price\":61000,\"quantity\":1}", 200);
+        postJson("/api/orders", aliceToken,
+                "{\"direction\":\"BUY\",\"price\":62000,\"quantity\":2}", 200);
+
+        assertEquals("61000", getJson("/api/ticker", null, 200).get("lastPrice").asText());
+        JsonNode kLines = getJson("/api/klines?interval=MINUTE", null, 200);
+        assertEquals(1, kLines.size());
+        JsonNode kLine = kLines.get(0);
+        assertEquals(0, new java.math.BigDecimal("60000")
+                .compareTo(kLine.get("open").decimalValue()));
+        assertEquals(0, new java.math.BigDecimal("61000")
+                .compareTo(kLine.get("high").decimalValue()));
+        assertEquals(0, new java.math.BigDecimal("60000")
+                .compareTo(kLine.get("low").decimalValue()));
+        assertEquals(0, new java.math.BigDecimal("61000")
+                .compareTo(kLine.get("close").decimalValue()));
+        assertEquals(0, new java.math.BigDecimal("2")
+                .compareTo(kLine.get("volume").decimalValue()));
+        assertEquals(2, kLine.get("tradeCount").asLong());
+
+        // limit 小于 1 时按 1 处理，仍然返回一根
+        assertEquals(1, getJson("/api/klines?interval=MINUTE&limit=0", null, 200).size());
     }
 
     /** 注册响应不泄露密码哈希和明文密码。 */

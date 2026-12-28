@@ -1,7 +1,8 @@
 package com.warpexchange.api;
 
-// 被测试的两个 Bean 类型
+// 被测试的三个 Bean 类型
 import com.warpexchange.engine.TradingEngine;
+import com.warpexchange.quotation.QuotationService;
 import com.warpexchange.sequencer.Sequencer;
 // JUnit 测试注解
 import org.junit.jupiter.api.Test;
@@ -34,16 +35,19 @@ class ApiApplicationTest {
     @Value("${server.port}")
     private int serverPort;
 
-    /** 定序器和交易引擎应作为单例 Bean 存在于上下文中。 */
+    /** 定序器、交易引擎和行情服务应作为单例 Bean 存在于上下文中。 */
     @Test
     void contextShouldExposeSequencerAndEngineAsSingletons() {
         Sequencer sequencer = context.getBean(Sequencer.class);
         TradingEngine engine = context.getBean(TradingEngine.class);
+        QuotationService quotationService = context.getBean(QuotationService.class);
 
         assertNotNull(sequencer);
         assertNotNull(engine);
+        assertNotNull(quotationService);
         assertSame(sequencer, context.getBean(Sequencer.class));
         assertSame(engine, context.getBean(TradingEngine.class));
+        assertSame(quotationService, context.getBean(QuotationService.class));
     }
 
     /** application.yml 中的应用名和端口配置正确。 */

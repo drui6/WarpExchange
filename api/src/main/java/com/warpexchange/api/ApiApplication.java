@@ -2,6 +2,8 @@ package com.warpexchange.api;
 
 // 引擎门面与定序器：作为单例 Bean 注册
 import com.warpexchange.engine.TradingEngine;
+// 行情服务：聚合 K 线
+import com.warpexchange.quotation.QuotationService;
 import com.warpexchange.sequencer.Sequencer;
 // Spring Boot 启动与自动配置、Bean 声明
 import org.springframework.boot.SpringApplication;
@@ -38,5 +40,11 @@ public class ApiApplication {
     @Bean
     public TradingEngine tradingEngine() {
         return new TradingEngine();
+    }
+
+    /** 行情服务单例：聚合 K 线。 */
+    @Bean
+    public QuotationService quotationService() {
+        return new QuotationService();
     }
 }
