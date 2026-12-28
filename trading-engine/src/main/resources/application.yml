@@ -1,0 +1,20 @@
+# 交易引擎独立进程配置：无 Web 端口，只消费 Kafka 事件维护账本与订单簿
+spring:
+  application:
+    name: warp-trading-engine
+  # 数据源：读取 MySQL 事件表做启动重放（与 api 共用同库）
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3307/warp_exchange?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: warp
+    password: dowy674238
+  # Kafka 消费者：单分区主题保证全局有序，手动 ack 确保处理成功才提交偏移量
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: trading-engine
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: manual
