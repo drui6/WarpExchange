@@ -9,27 +9,26 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 // BCrypt 密码哈希：只存哈希不存明文
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+// Redis 字符串模板：读写 token 登录态
+import org.springframework.data.redis.core.StringRedisTemplate;
 // Spring 服务注解：注册为容器 Bean
 import org.springframework.stereotype.Service;
 
+// 时长类型：token 有效期
+import java.time.Duration;
 // JDBC 预编译语句与返回自增主键选项
 import java.sql.PreparedStatement;
 import java.sql.Statement;
 // 列表接口：接收查询结果
 import java.util.List;
-// Map 接口：登录态表
-import java.util.Map;
 // UUID：生成随机登录 token
 import java.util.UUID;
-// 并发 Map：多线程安全保存登录态
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 用户服务：注册、登录、登录态校验。
  *
  * <p>用户档案存 MySQL，重启不丢；密码只存 BCrypt 哈希。
- * token 登录态暂存内存，重启后需重新登录，
- * 以后迁 Redis 实现多实例共享。
+ * token 登录态存 Redis（7 天有效），API 重启或实例间共享均不掉线。
  *
  * <p>防重复注册靠邮箱唯一索引：并发注册同一邮箱，
  * 数据库只让一个插入成功，另一个抛 DuplicateKeyException，
@@ -61,19 +60,22 @@ public class UserService {
 
     /** JDBC 模板：执行用户表的插入与查询。 */
     private final JdbcTemplate jdbcTemplate;
+    /** Redis 字符串模板：读写 session:&lt;token&gt; 登录态。 */
+    private final StringRedisTemplate redisTemplate;
     /** BCrypt 编码器：注册时哈希密码，登录时校验密码。 */
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
-
-    /** token → userId，登录态表（暂存内存，重启失效）。 */
-    private final Map<String, Long> sessions = new ConcurrentHashMap<>();
+    /** token 有效期：7 天不用自动失效。 */
+    private static final Duration TOKEN_TTL = Duration.ofDays(7);
 
     /**
      * 创建用户服务。
      *
-     * @param jdbcTemplate JDBC 模板
+     * @param jdbcTemplate  JDBC 模板
+     * @param redisTemplate Redis 字符串模板
      */
-    public UserService(JdbcTemplate jdbcTemplate) {
+    public UserService(JdbcTemplate jdbcTemplate, StringRedisTemplate redisTemplate) {
         this.jdbcTemplate = jdbcTemplate;
+        this.redisTemplate = redisTemplate;
     }
 
     /**
@@ -131,28 +133,24 @@ public class UserService {
         }
         User user = users.get(0);
         String token = UUID.randomUUID().toString();
-        sessions.put(token, user.id());
+        redisTemplate.opsForValue().set("session:" + token,
+                String.valueOf(user.id()), TOKEN_TTL);
         return new LoginResult(token, user.id(), user.email());
     }
 
-    /**
-     * 用 token 换 userId，token 无效返回 null。
-     *
-     * @param token 登录凭证，可为 null
-     * @return 对应的用户 ID，无效时为 null
-     */
+    /** 用 token 换 userId，token 无效或过期返回 null。 */
     public Long authenticate(String token) {
-        return token == null ? null : sessions.get(token);
+        if (token == null) {
+            return null;
+        }
+        String userId = redisTemplate.opsForValue().get("session:" + token);
+        return userId == null ? null : Long.valueOf(userId);
     }
 
-    /**
-     * 登出：注销 token。
-     *
-     * @param token 要注销的登录凭证，可为 null
-     */
+    /** 登出：删除 Redis 里的 token。 */
     public void logout(String token) {
         if (token != null) {
-            sessions.remove(token);
+            redisTemplate.delete("session:" + token);
         }
     }
 

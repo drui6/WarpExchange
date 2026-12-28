@@ -11,6 +11,11 @@ spring:
   sql:
     init:
       mode: always
+  # Redis：登录 token 与行情缓存，绿色版 Redis 8.0.0 监听 6379
+  data:
+    redis:
+      host: localhost
+      port: 6379
   # Kafka 事件生产者：定序事件落库后同步发到 sequenced-events 主题
   kafka:
     bootstrap-servers: localhost:9092  # 本机 KRaft 单节点 Kafka

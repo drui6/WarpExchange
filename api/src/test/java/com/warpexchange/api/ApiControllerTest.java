@@ -33,6 +33,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 
 // 断言：相等 / 为假 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -97,7 +98,9 @@ class ApiControllerTest {
     @BeforeEach
     void setUp() throws Exception {
         var jdbcTemplate = TestDatabase.newJdbcTemplate();
-        userService = new UserService(jdbcTemplate);
+        // 登录态走 Redis 替身，测试不依赖本机 Redis
+        userService = new UserService(jdbcTemplate,
+                TestRedis.newTemplate(new ConcurrentHashMap<>()));
         eventStore = new EventStore(jdbcTemplate);
         @SuppressWarnings("unchecked")
         KafkaTemplate<String, String> template = mock(KafkaTemplate.class);

@@ -4,8 +4,12 @@ package com.warpexchange.api;
 import com.warpexchange.api.UserService.LoginResult;
 import com.warpexchange.api.UserService.User;
 // JUnit 测试注解
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+// 并发 Map：模拟 Redis 里的 session 表
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 // 并发测试工具
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -27,13 +31,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class UserServiceTest {
 
+    /** 模拟 Redis session 表，每个测试清空，同一测试内多个服务实例共享。 */
+    private Map<String, String> sessions;
+
+    /** 每个测试前重置模拟 Redis 表。 */
+    @BeforeEach
+    void setUp() {
+        sessions = new ConcurrentHashMap<>();
+    }
+
     /**
-     * 创建一个连到独立内存库的用户服务，每个测试一份互不干扰的数据。
+     * 创建一个连到独立内存库与模拟 Redis 的用户服务，每个测试一份互不干扰的数据。
      *
      * @return 用户服务实例
      */
-    private static UserService newService() {
-        return new UserService(TestDatabase.newJdbcTemplate());
+    private UserService newService() {
+        return new UserService(TestDatabase.newJdbcTemplate(), TestRedis.newTemplate(sessions));
     }
 
     /** 注册：邮箱去空格转小写、只存 BCrypt 哈希、用户 ID 从 2 开始分配。 */
@@ -106,6 +119,8 @@ class UserServiceTest {
         assertEquals(user.id(), login.userId());
         assertEquals("alice@example.com", login.email());
         assertEquals(user.id(), service.authenticate(login.token()));
+        // Redis 里以 session:<token> 为键保存 userId
+        assertEquals(String.valueOf(user.id()), sessions.get("session:" + login.token()));
     }
 
     /** 密码错误和邮箱不存在返回同样的错误，不泄露邮箱是否注册过。 */
@@ -194,18 +209,18 @@ class UserServiceTest {
         assertTrue(login.userId() >= 2);
     }
 
-    /** 用户档案落库：新建一个 UserService（模拟重启）后仍能登录，但旧内存 token 失效。 */
+    /** 用户档案与 Redis token 都能跨重启保留：新建 UserService 后旧 token 仍有效。 */
     @Test
-    void userShouldPersistAcrossRestartButSessionShouldNot() {
+    void userAndSessionShouldPersistAcrossRestart() {
         var jdbcTemplate = TestDatabase.newJdbcTemplate();
-        UserService beforeRestart = new UserService(jdbcTemplate);
+        UserService beforeRestart = new UserService(jdbcTemplate, TestRedis.newTemplate(sessions));
         User registered = beforeRestart.register("alice@example.com", "secret123");
         LoginResult oldLogin = beforeRestart.login("alice@example.com", "secret123");
 
-        // 新建服务实例相当于进程重启：数据库还在，内存里的 token 表清空
-        UserService afterRestart = new UserService(jdbcTemplate);
+        // 新建服务实例相当于 API 进程重启：数据库和 Redis 都还在
+        UserService afterRestart = new UserService(jdbcTemplate, TestRedis.newTemplate(sessions));
 
-        assertNull(afterRestart.authenticate(oldLogin.token()));
+        assertEquals(registered.id(), afterRestart.authenticate(oldLogin.token()));
         LoginResult newLogin = afterRestart.login("alice@example.com", "secret123");
         assertEquals(registered.id(), newLogin.userId());
         assertEquals("alice@example.com", newLogin.email());
