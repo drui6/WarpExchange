@@ -60,6 +60,10 @@ xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/x
 <plugin>
 <groupId>org.springframework.boot</groupId>
 <artifactId>spring-boot-maven-plugin</artifactId>
+<configuration>
+<!-- 保留普通 jar 供 api 等模块依赖，可执行包单独带 exec 后缀 -->
+<classifier>exec</classifier>
+</configuration>
 </plugin>
 </plugins>
 </build>
