@@ -2,11 +2,11 @@
 spring:
   application:
     name: warp-trading-engine
-  # 数据源：读取 MySQL 事件表做启动重放（与 api 共用同库）
+  # 数据源：读取 MySQL 事件表做启动重放（与 api 共用同库，3306 系统服务）
   datasource:
-    url: jdbc:mysql://127.0.0.1:3307/warp_exchange?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://127.0.0.1:3306/warp_exchange?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
     username: warp
-    password: dowy674238
+    password: warp123456
   # Kafka 消费者：单分区主题保证全局有序，手动 ack 确保处理成功才提交偏移量
   kafka:
     bootstrap-servers: localhost:9092
