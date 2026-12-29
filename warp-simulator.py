@@ -21,7 +21,7 @@ import time
 import urllib.request
 
 API = "http://localhost:8081/api"
-BOT_COUNT = 6
+BOT_COUNT = 20
 START_PRICE = 20983.13  # 截图里的价格
 
 
@@ -56,13 +56,13 @@ def setup_bots():
 
 
 def main():
-    rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 300
+    rounds = int(sys.argv[1]) if len(sys.argv) > 1 else 3000
     bots = setup_bots()
     price = START_PRICE
 
     # 先铺一层盘口：买卖各挂几档，页面一打开就有深度
     for bot in bots:
-        for offset in (5, 15, 30, 50):
+        for offset in range(2, 102, 5):
             request("POST", "/orders",
                     {"direction": "BUY", "price": round(price - offset, 2),
                      "quantity": round(random.uniform(0.05, 1.2), 2)}, bot["token"])
@@ -73,7 +73,7 @@ def main():
 
     for round_no in range(1, rounds + 1):
         # 价格随机游走，带一点均值回归，别跑太远
-        price += random.gauss(0, 18) + (START_PRICE - price) * 0.01
+        price += random.gauss(0, 30) + (START_PRICE - price) * 0.01
         price = max(price, 1000)
         bot = random.choice(bots)
         action = random.random()
@@ -106,7 +106,7 @@ def main():
             request("POST", "/deposit", {"assetType": "BTC", "amount": 5}, bot["token"])
             print(f"[{round_no}] {bot['email']} DEPOSIT")
 
-        time.sleep(random.uniform(0.3, 1.2))
+        time.sleep(random.uniform(0.03, 0.15))
 
     print("模拟结束")
 
