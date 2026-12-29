@@ -11,7 +11,7 @@ import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry
 
 /**
  * WebSocket 端点注册：ws://localhost:8084/ws/market
- * 只放行 UI 来源，和 API 的 CORS 配置保持一致。
+ * 只放行 UI 来源（8080 生产静态页、5173 Vite 开发服务器），和 API 的 CORS 配置保持一致。
  */
 @Configuration
 @EnableWebSocket
@@ -37,6 +37,6 @@ public class WebSocketConfig implements WebSocketConfigurer {
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
         registry.addHandler(marketHandler, "/ws/market")
-                .setAllowedOrigins("http://localhost:8080");
+                .setAllowedOrigins("http://localhost:8080", "http://localhost:5173");
     }
 }

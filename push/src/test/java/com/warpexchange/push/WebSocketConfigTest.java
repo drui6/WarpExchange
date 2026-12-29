@@ -19,7 +19,7 @@ import static org.mockito.Mockito.when;
  */
 class WebSocketConfigTest {
 
-    /** 端点注册到 /ws/market，且只允许 UI 来源 http://localhost:8080。 */
+    /** 端点注册到 /ws/market，且允许生产静态页与 Vite 开发服务器两个 UI 来源。 */
     @Test
     void registerWebSocketHandlersShouldBindMarketEndpointAndAllowedOrigin() {
         MarketWebSocketHandler handler = new MarketWebSocketHandler(
@@ -27,11 +27,12 @@ class WebSocketConfigTest {
         WebSocketHandlerRegistry registry = mock(WebSocketHandlerRegistry.class);
         WebSocketHandlerRegistration registration = mock(WebSocketHandlerRegistration.class);
         when(registry.addHandler(handler, "/ws/market")).thenReturn(registration);
-        when(registration.setAllowedOrigins("http://localhost:8080")).thenReturn(registration);
+        when(registration.setAllowedOrigins("http://localhost:8080", "http://localhost:5173"))
+                .thenReturn(registration);
 
         new WebSocketConfig(handler).registerWebSocketHandlers(registry);
 
         verify(registry).addHandler(handler, "/ws/market");
-        verify(registration).setAllowedOrigins("http://localhost:8080");
+        verify(registration).setAllowedOrigins("http://localhost:8080", "http://localhost:5173");
     }
 }
