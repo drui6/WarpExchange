@@ -3,12 +3,9 @@ package com.warpexchange.api;
 // JSON 解析工具：把响应体读成树
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-// 公共模型：资产类型、买卖方向、定序事件
+// 公共模型：资产类型、买卖方向
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
-import com.warpexchange.common.event.SequencedEvent;
-// 定序器
-import com.warpexchange.sequencer.Sequencer;
 // JUnit 测试注解
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,29 +14,26 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-// Spring Kafka 模板：替身化后验证事件是否发出
-import org.springframework.kafka.core.KafkaTemplate;
 // Redis 字符串模板：测试替身类型
 import org.springframework.data.redis.core.StringRedisTemplate;
 
-// 金额类型、动态列表、模拟 Kafka 发送回执的并发类型与内存 Redis 存储
+// 金额类型、动态列表、Map 与内存 Redis 存储
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 // 断言：相等 / 为假 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-// Mockito：模拟 WebSocket 会话、Kafka 模板与引擎客户端并验证调用次数与参数
+// Mockito：模拟定序客户端与引擎客户端并验证调用次数与参数
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -50,8 +44,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * API 接口层测试：用 MockMvc 走完整 HTTP 流程（注册登录 → 写请求异步受理 → 查引擎 → 读 Redis 行情快照）。
- * API 进程内无交易引擎、无行情计算、无 WebSocket 推送，引擎查询由 EngineClient 替身模拟，行情接口读 Redis 快照替身。
+ * API 接口层测试：用 MockMvc 走完整 HTTP 流程（注册登录 → 写请求校验后转交定序进程 → 查引擎 → 读 Redis 行情快照）。
+ * API 进程内无交易引擎、无定序器、无事件表、无行情计算、无 WebSocket 推送，
+ * 定序由 SequencerClient 替身模拟，引擎查询由 EngineClient 替身模拟，行情接口读 Redis 快照替身。
  */
 class ApiControllerTest {
 
@@ -64,16 +59,10 @@ class ApiControllerTest {
     private StringRedisTemplate redisTemplate;
     /** 用户服务，每个测试重新创建。 */
     private UserService userService;
-    /** 定序器，每个测试重新创建。 */
-    private Sequencer sequencer;
+    /** 定序客户端替身：模拟独立定序进程的受理响应，验证转发参数。 */
+    private SequencerClient sequencerClient;
     /** 引擎查询客户端替身：模拟独立引擎的资产、订单、盘口查询。 */
     private EngineClient engineClient;
-    /** 事件存储，每个测试重新创建，与用户服务共用同一个内存库。 */
-    private EventStore eventStore;
-    /** Kafka 模板替身：测试不连接真实 Kafka，但走完整 EventProducer 序列化流程。 */
-    private KafkaTemplate<String, String> kafkaTemplate;
-    /** 事件生产者，每个测试重新创建。 */
-    private EventProducer eventProducer;
     /** 模拟 HTTP 请求的 MockMvc。 */
     private MockMvc mockMvc;
     /** 模拟引擎里 alice 的活动订单。 */
@@ -93,14 +82,14 @@ class ApiControllerTest {
         redisStore = new ConcurrentHashMap<>();
         redisTemplate = TestRedis.newTemplate(redisStore);
         userService = new UserService(jdbcTemplate, redisTemplate);
-        eventStore = new EventStore(jdbcTemplate);
-        @SuppressWarnings("unchecked")
-        KafkaTemplate<String, String> template = mock(KafkaTemplate.class);
-        kafkaTemplate = template;
-        when(kafkaTemplate.send(anyString(), anyString(), anyString()))
-                .thenReturn(CompletableFuture.completedFuture(null));
-        eventProducer = new EventProducer(kafkaTemplate);
-        sequencer = new Sequencer();
+        sequencerClient = mock(SequencerClient.class);
+        when(sequencerClient.deposit(anyLong(), any(), any()))
+                .thenReturn(Map.of("accepted", true, "sequenceId", 1L));
+        when(sequencerClient.createOrder(anyLong(), any(), any(), any()))
+                .thenReturn(Map.of("accepted", true, "sequenceId", 2L, "orderId", 2L));
+        when(sequencerClient.cancel(anyLong(), anyLong()))
+                .thenAnswer(inv -> Map.of("accepted", true, "sequenceId", 3L,
+                        "orderId", inv.getArgument(1)));
         engineClient = mock(EngineClient.class);
         aliceOrders = new ArrayList<>();
         bobOrders = new ArrayList<>();
@@ -119,8 +108,8 @@ class ApiControllerTest {
         when(engineClient.orderBook()).thenReturn(new ApiController.OrderBookView(
                 List.of(), List.of()));
         mockMvc = MockMvcBuilders
-                .standaloneSetup(new ApiController(userService, sequencer,
-                        eventStore, eventProducer, engineClient, redisTemplate))
+                .standaloneSetup(new ApiController(userService, sequencerClient,
+                        engineClient, redisTemplate))
                 .build();
         userService.register("alice@example.com", "secret123");
         userService.register("bob@example.com", "secret123");
@@ -236,22 +225,21 @@ class ApiControllerTest {
         getJson("/api/orderbook", null, 200);
     }
 
-    /** 充值异步受理：返回 accepted 与事件序号，非法参数不进定序器、不落库。 */
+    /** 充值异步受理：转发给定序客户端并返回受理结果，非法参数不进定序进程。 */
     @Test
     void depositShouldAcceptEventAndRejectNonPositiveAmountBeforeSequencer() throws Exception {
         JsonNode accepted = postJson("/api/deposit", aliceToken,
                 "{\"assetType\":\"USD\",\"amount\":10000}", 200);
         assertTrue(accepted.get("accepted").asBoolean());
         assertEquals(1, accepted.get("sequenceId").asLong());
-        assertEquals(1, eventStore.loadAll().size());
+        verify(sequencerClient).deposit(2L, AssetType.USD, new BigDecimal("10000"));
 
-        long sequenceBefore = sequencer.getLastSequenceId();
         postJson("/api/deposit", aliceToken, "{\"assetType\":\"USD\",\"amount\":0}", 400);
         postJson("/api/deposit", aliceToken, "{\"assetType\":\"USD\",\"amount\":-5}", 400);
         postJson("/api/deposit", aliceToken, "{\"assetType\":\"USD\"}", 400);
         postJson("/api/deposit", aliceToken, "{\"amount\":100}", 400);
-        assertEquals(sequenceBefore, sequencer.getLastSequenceId());
-        assertEquals(1, eventStore.loadAll().size());
+        // 非法请求被参数校验拦住，只有第一次合法充值转发了定序进程
+        verify(sequencerClient, times(1)).deposit(anyLong(), any(), any());
 
         // 资产查询转发给引擎客户端，且带上鉴权后的 userId
         JsonNode assets = getJson("/api/assets", aliceToken, 200);
@@ -260,7 +248,7 @@ class ApiControllerTest {
         verify(engineClient).assets(2);
     }
 
-    /** 下单参数校验：价格非正、数量非正、缺方向或缺价格都返回 400 且不消耗定序号。 */
+    /** 下单参数校验：价格非正、数量非正、缺方向或缺价格都返回 400 且不调用定序进程。 */
     @Test
     void createOrderShouldValidateFieldsBeforeSequencer() throws Exception {
         postJson("/api/orders", aliceToken,
@@ -272,13 +260,13 @@ class ApiControllerTest {
         postJson("/api/orders", aliceToken,
                 "{\"direction\":\"BUY\",\"quantity\":1}", 400);
 
-        assertEquals(0, sequencer.getLastSequenceId());
-        assertTrue(eventStore.loadAll().isEmpty());
+        verify(sequencerClient, never()).createOrder(anyLong(), any(), any(), any());
     }
 
-    /** 三个写接口都在返回受理前落库并发 Kafka，事件链与主题 key 正确。 */
+    /** 三个写接口校验通过后都把请求整单转交定序客户端，并原样返回受理结果。 */
     @Test
-    void writeEndpointsShouldPersistAndPublishSequencedEventsBeforeReturning() throws Exception {
+    void writeEndpointsShouldForwardRequestsToSequencerProcess() throws Exception {
+        // 引擎里先有一笔属于 alice 的活动订单，撤单才会返回 cancelled=true
         aliceOrders.add(orderView(42, 2, new BigDecimal("59000"), new BigDecimal("1")));
         JsonNode deposit = postJson("/api/deposit", aliceToken,
                 "{\"assetType\":\"USD\",\"amount\":60000}", 200);
@@ -287,26 +275,18 @@ class ApiControllerTest {
         JsonNode cancelled = postJson("/api/orders/42/cancel", aliceToken, null, 200);
 
         assertEquals(1, deposit.get("sequenceId").asLong());
+        assertTrue(deposit.get("accepted").asBoolean());
         assertEquals(2, created.get("sequenceId").asLong());
+        assertEquals(2, created.get("orderId").asLong());
         assertEquals(3, cancelled.get("sequenceId").asLong());
+        assertEquals(42, cancelled.get("orderId").asLong());
         assertTrue(cancelled.get("cancelled").asBoolean());
 
-        var events = eventStore.loadAll();
-        assertEquals(3, events.size());
-        assertEquals("DEPOSIT", events.get(0).type().name());
-        assertEquals("CREATE_ORDER", events.get(1).type().name());
-        assertEquals("CANCEL_ORDER", events.get(2).type().name());
-        assertEquals(0, events.get(0).previousId());
-        assertEquals(1, events.get(1).previousId());
-        assertEquals(2, events.get(2).previousId());
-        assertEquals(3, eventStore.maxSequenceId());
-        assertEquals(events.get(1).sequenceId(), events.get(1).orderId());
-        // 三条事件也都同步发到了 Kafka，key 为递增的 sequenceId
-        verify(kafkaTemplate, times(3))
-                .send(eq(EventProducer.TOPIC), anyString(), anyString());
-        verify(kafkaTemplate).send(eq(EventProducer.TOPIC), eq("1"), anyString());
-        verify(kafkaTemplate).send(eq(EventProducer.TOPIC), eq("2"), anyString());
-        verify(kafkaTemplate).send(eq(EventProducer.TOPIC), eq("3"), anyString());
+        // 转发参数带着鉴权后的 userId 与页面传入的业务字段
+        verify(sequencerClient).deposit(2L, AssetType.USD, new BigDecimal("60000"));
+        verify(sequencerClient).createOrder(2L, Direction.BUY,
+                new BigDecimal("59000"), new BigDecimal("1"));
+        verify(sequencerClient).cancel(2L, 42L);
     }
 
     /** 撤单受理前先向引擎查自己的活动订单，别人的单和不存在的单都返回 cancelled=false。 */
@@ -324,6 +304,10 @@ class ApiControllerTest {
 
         JsonNode missing = postJson("/api/orders/9999/cancel", aliceToken, null, 200);
         assertFalse(missing.get("cancelled").asBoolean());
+
+        // 三次撤单请求都转发了定序进程，cancelled 只是给页面的提示字段
+        verify(sequencerClient, times(3)).cancel(anyLong(), anyLong());
+        verify(sequencerClient).cancel(eq(2L), eq(9999L));
     }
 
     /** 查询接口直接转发引擎客户端：订单只返回引擎给出的当前用户列表，盘口公开。 */

@@ -27,11 +27,6 @@ xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/x
 <artifactId>mysql-connector-j</artifactId>
 <scope>runtime</scope>
 </dependency>
-<!-- Kafka 生产者：定序事件同步发往 sequenced-events 主题 -->
-<dependency>
-<groupId>org.springframework.kafka</groupId>
-<artifactId>spring-kafka</artifactId>
-</dependency>
 <!-- Redis：登录 token 与后续 K 线缓存，重启不丢 -->
 <dependency>
 <groupId>org.springframework.boot</groupId>
@@ -44,11 +39,6 @@ xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/x
 <dependency>
 <groupId>com.warpexchange</groupId>
 <artifactId>warp-common</artifactId>
-<version>${project.version}</version>
-</dependency>
-<dependency>
-<groupId>com.warpexchange</groupId>
-<artifactId>warp-sequencer</artifactId>
 <version>${project.version}</version>
 </dependency>
 <dependency>

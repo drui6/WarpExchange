@@ -1,4 +1,4 @@
-package com.warpexchange.api;
+package com.warpexchange.sequencer;
 
 // JSON 序列化：把定序事件转成消息体
 import com.fasterxml.jackson.core.JsonProcessingException;

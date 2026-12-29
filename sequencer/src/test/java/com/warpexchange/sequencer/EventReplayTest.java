@@ -1,12 +1,10 @@
-package com.warpexchange.api;
+package com.warpexchange.sequencer;
 
 // 公共模型：资产类型、买卖方向
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 // 定序事件格式
 import com.warpexchange.common.event.SequencedEvent;
-// 定序器
-import com.warpexchange.sequencer.Sequencer;
 // JUnit 测试注解
 import org.junit.jupiter.api.Test;
 // JdbcTemplate：测试用内存库

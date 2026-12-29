@@ -1,0 +1,24 @@
+# 定序系统独立进程配置：全局发号、事件落库、投递 Kafka
+server:
+  # 定序进程端口：API 通过 HTTP 转发写请求
+  port: 8085
+spring:
+  application:
+    name: warp-sequencer
+  # 数据源：连接本机 MySQL 8.4 绿色版（端口 3307）
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3307/warp_exchange?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: warp
+    password: dowy674238
+  # 启动时自动执行 schema.sql 建表（CREATE TABLE IF NOT EXISTS 可重复执行）
+  sql:
+    init:
+      mode: always
+  # Kafka 事件生产者：定序事件落库后同步发到 sequenced-events 主题
+  kafka:
+    bootstrap-servers: localhost:9092  # 本机 KRaft 单节点 Kafka
+    producer:
+      acks: all  # 等所有 ISR 副本确认落盘才算成功，钱相关的消息不许 fire-and-forget
+      retries: 3  # 网络抖动等可恢复错误重试 3 次
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer  # key 是 sequenceId 字符串
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer  # value 是事件 JSON 字符串

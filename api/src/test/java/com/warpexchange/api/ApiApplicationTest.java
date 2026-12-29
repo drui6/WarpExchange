@@ -1,7 +1,5 @@
 package com.warpexchange.api;
 
-// 被测试的 Bean 类型
-import com.warpexchange.sequencer.Sequencer;
 // JUnit 测试注解
 import org.junit.jupiter.api.Test;
 // Spring 测试与依赖注入、配置读取
@@ -17,8 +15,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
- * API 骨架测试：验证应用上下文能启动，定序器、用户服务等 Bean 以单例注册，
- * 且不含本地交易引擎、本地行情计算与 WebSocket 推送。
+ * API 骨架测试：验证应用上下文能启动，定序客户端、用户服务、引擎客户端等 Bean 以单例注册，
+ * 且不含本地定序器、事件表、本地交易引擎、本地行情计算与 WebSocket 推送。
  */
 @SpringBootTest(classes = ApiApplication.class, webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class ApiApplicationTest {
@@ -35,26 +33,23 @@ class ApiApplicationTest {
     @Value("${server.port}")
     private int serverPort;
 
-    /** 定序器、用户服务、事件组件与引擎客户端应作为单例 Bean 存在。 */
+    /** 定序客户端、用户服务与引擎客户端应作为单例 Bean 存在。 */
     @Test
     void contextShouldExposeCoreBeansAsSingletonsWithoutLocalEngine() {
-        Sequencer sequencer = context.getBean(Sequencer.class);
+        SequencerClient sequencerClient = context.getBean(SequencerClient.class);
         UserService userService = context.getBean(UserService.class);
-        EventStore eventStore = context.getBean(EventStore.class);
-        EventProducer eventProducer = context.getBean(EventProducer.class);
         EngineClient engineClient = context.getBean(EngineClient.class);
 
-        assertNotNull(sequencer);
+        assertNotNull(sequencerClient);
         assertNotNull(userService);
-        assertNotNull(eventStore);
-        assertNotNull(eventProducer);
         assertNotNull(engineClient);
-        assertSame(sequencer, context.getBean(Sequencer.class));
+        assertSame(sequencerClient, context.getBean(SequencerClient.class));
         assertSame(userService, context.getBean(UserService.class));
-        assertSame(eventStore, context.getBean(EventStore.class));
-        assertSame(eventProducer, context.getBean(EventProducer.class));
         assertSame(engineClient, context.getBean(EngineClient.class));
-        // API 进程内不再有本地交易引擎、本地行情服务与 WebSocket 推送 Bean
+        // API 进程内不再有定序器、事件表、事件生产者、本地交易引擎、本地行情服务与 WebSocket 推送 Bean
+        assertFalse(context.containsBean("sequencer"));
+        assertFalse(context.containsBean("eventStore"));
+        assertFalse(context.containsBean("eventProducer"));
         assertFalse(context.containsBean("tradingEngine"));
         assertFalse(context.containsBean("quotationService"));
         assertFalse(context.containsBean("tradeEventConsumer"));

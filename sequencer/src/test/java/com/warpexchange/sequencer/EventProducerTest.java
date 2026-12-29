@@ -1,4 +1,4 @@
-package com.warpexchange.api;
+package com.warpexchange.sequencer;
 
 // JSON 解析工具：把消息体反序列化回 SequencedEvent 核对字段
 import com.fasterxml.jackson.databind.ObjectMapper;

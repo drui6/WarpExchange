@@ -5,10 +5,6 @@ import com.warpexchange.common.AssetEntity;
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
-// 定序事件格式
-import com.warpexchange.common.event.SequencedEvent;
-// 定序器：给写请求发号
-import com.warpexchange.sequencer.Sequencer;
 // JSON 树与解析工具：读取 Redis 里的行情快照
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -32,23 +28,24 @@ import java.math.BigDecimal;
 // 列表接口
 import java.util.List;
 // Map 接口：异步受理响应与简单 JSON 响应
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
  * API 接口层：注册登录、资产、充值、下单、撤单、盘口与行情。
  *
  * <p>每道写请求走同一条流水线：验 token → 校验参数 →
- * 定序器发号 → 事件落库 → 同步发 Kafka → 返回受理结果。
- * API 进程内不再持有交易引擎，账本状态由独立引擎消费 Kafka 维护，
+ * 转交独立定序进程（发号 → 事件落库 → 发 Kafka）→ 返回受理结果。
+ * API 进程内不再持有交易引擎、定序器与事件表，账本状态由独立引擎消费 Kafka 维护，
  * 充值、下单、撤单都是异步受理，页面靠轮询资产订单与 push 进程的 WebSocket 快照看到最终结果。
  * 行情快照由 quotation 进程写 Redis，本类只读快照，不再做行情计算与推送。
  *
  * <p>参数校验是防毒事件的第一道墙：金额、价格、数量小于等于 0 的请求
  * 在这里就被拒，绝不进定序器，否则引擎抛异常会卡死整条事件链。
  *
- * <p>落库与发 Kafka 都在返回受理之前：事件表是重启重放的账本源头，
+ * <p>落库与发 Kafka 都由定序进程在返回受理之前完成：事件表是重启重放的账本源头，
  * Kafka 主题 sequenced-events 是下游消费的有序事件流；
- * 两者都确认后才算受理成功，避免只改了账却丢了事件。
+ * 定序进程两者都确认后才返回受理成功，避免只改了账却丢了事件。
  *
  * <p>返回给客户端的是 DTO 记录，不是内部实体，
  * 内部字段怎么改都不影响接口，密码哈希等敏感字段也不会漏出去。
@@ -62,12 +59,8 @@ public class ApiController {
 
     /** 用户服务：注册登录和 token 校验。 */
     private final UserService userService;
-    /** 定序器：给每个写请求发全局递增序号。 */
-    private final Sequencer sequencer;
-    /** 事件存储：定序后、发 Kafka 前把事件落库，作为重启重放的账本源头。 */
-    private final EventStore eventStore;
-    /** 事件生产者：事件落库后同步发往 Kafka，供下游消费。 */
-    private final EventProducer eventProducer;
+    /** 定序客户端：把写请求转交独立定序进程发号、落库、投递 Kafka。 */
+    private final SequencerClient sequencerClient;
     /** 引擎查询客户端：资产、订单、盘口向独立引擎进程读取。 */
     private final EngineClient engineClient;
     /** Redis 模板：读取 quotation 进程写入的行情快照。 */
@@ -78,22 +71,16 @@ public class ApiController {
     /**
      * 创建接口控制器。
      *
-     * @param userService   用户服务
-     * @param sequencer     定序器
-     * @param eventStore    事件存储
-     * @param eventProducer 事件生产者
-     * @param engineClient  引擎查询客户端
-     * @param redisTemplate Redis 字符串模板
+     * @param userService     用户服务
+     * @param sequencerClient 定序客户端
+     * @param engineClient    引擎查询客户端
+     * @param redisTemplate   Redis 字符串模板
      */
-    public ApiController(UserService userService, Sequencer sequencer,
-                         EventStore eventStore,
-                         EventProducer eventProducer,
+    public ApiController(UserService userService, SequencerClient sequencerClient,
                          EngineClient engineClient,
                          StringRedisTemplate redisTemplate) {
         this.userService = userService;
-        this.sequencer = sequencer;
-        this.eventStore = eventStore;
-        this.eventProducer = eventProducer;
+        this.sequencerClient = sequencerClient;
         this.engineClient = engineClient;
         this.redisTemplate = redisTemplate;
     }
@@ -245,13 +232,8 @@ public class ApiController {
             throw new IllegalArgumentException("assetType is required");
         }
         requirePositive(request.amount(), "amount");
-        SequencedEvent event = sequencer.sequenceDeposit(
-                userId, request.assetType(), request.amount());
-        // 先落库再发 Kafka：事件表是账本源头，重启后靠它重放恢复
-        eventStore.save(event);
-        // 同步发 Kafka，确认后才返回受理，避免下游缺号
-        eventProducer.send(event);
-        return Map.of("accepted", true, "sequenceId", event.sequenceId());
+        // 发号、落库、发 Kafka 由定序进程一次完成，返回受理结果
+        return sequencerClient.deposit(userId, request.assetType(), request.amount());
     }
 
     // ---------- 下单撤单 ----------
@@ -273,13 +255,9 @@ public class ApiController {
         }
         requirePositive(request.price(), "price");
         requirePositive(request.quantity(), "quantity");
-        SequencedEvent event = sequencer.sequenceCreateOrder(
-                userId, request.direction(), request.price(), request.quantity());
-        // 先落库再发 Kafka：事件表是账本源头，重启后靠它重放恢复
-        eventStore.save(event);
-        // 同步发 Kafka，确认后才返回受理，避免下游缺号
-        eventProducer.send(event);
-        return Map.of("accepted", true, "sequenceId", event.sequenceId());
+        // 发号、落库、发 Kafka 由定序进程一次完成，返回受理结果
+        return sequencerClient.createOrder(userId, request.direction(),
+                request.price(), request.quantity());
     }
 
     /**
@@ -297,13 +275,12 @@ public class ApiController {
         // 查引擎里当前用户是否还有这笔活动订单，避免对不存在或别人的订单也发撤单事件
         boolean active = engineClient.orders(userId).stream()
                 .anyMatch(order -> order.orderId() == orderId);
-        SequencedEvent event = sequencer.sequenceCancelOrder(userId, orderId);
-        // 先落库再发 Kafka：事件表是账本源头，重启后靠它重放恢复
-        eventStore.save(event);
-        // 同步发 Kafka，确认后才返回受理，避免下游缺号
-        eventProducer.send(event);
-        return Map.of("orderId", orderId, "cancelled", active,
-                "sequenceId", event.sequenceId());
+        // 发号、落库、发 Kafka 由定序进程一次完成，返回受理结果
+        Map<String, Object> result = new LinkedHashMap<>(
+                sequencerClient.cancel(userId, orderId));
+        // 保留 cancelled 字段给页面提示用：订单是否属于当前用户且仍活动
+        result.put("cancelled", active);
+        return result;
     }
 
     /**

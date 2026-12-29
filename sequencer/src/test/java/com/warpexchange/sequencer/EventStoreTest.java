@@ -1,4 +1,4 @@
-package com.warpexchange.api;
+package com.warpexchange.sequencer;
 
 // 公共模型：资产类型、买卖方向
 import com.warpexchange.common.AssetType;
