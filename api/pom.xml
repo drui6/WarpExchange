@@ -16,11 +16,6 @@ xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/x
 <groupId>org.springframework.boot</groupId>
 <artifactId>spring-boot-starter-web</artifactId>
 </dependency>
-<!-- WebSocket 支持：行情实时推送 -->
-<dependency>
-<groupId>org.springframework.boot</groupId>
-<artifactId>spring-boot-starter-websocket</artifactId>
-</dependency>
 <!-- JDBC 支持：JdbcTemplate 与数据源自动配置 -->
 <dependency>
 <groupId>org.springframework.boot</groupId>

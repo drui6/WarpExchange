@@ -1,4 +1,4 @@
-package com.warpexchange.api;
+package com.warpexchange.push;
 
 // Spring 配置注解：声明这是一个配置类
 import org.springframework.context.annotation.Configuration;
@@ -10,8 +10,8 @@ import org.springframework.web.socket.config.annotation.WebSocketConfigurer;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
 
 /**
- * WebSocket 端点注册：ws://localhost:8081/ws/market
- * 只放行 UI 来源，和 CORS 配置保持一致。
+ * WebSocket 端点注册：ws://localhost:8084/ws/market
+ * 只放行 UI 来源，和 API 的 CORS 配置保持一致。
  */
 @Configuration
 @EnableWebSocket

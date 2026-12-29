@@ -1,0 +1,12 @@
+# 测试环境配置：推送进程测试不依赖本机 Redis
+spring:
+  application:
+    name: warp-push
+# 测试环境关闭 Redis 频道监听容器，单元测试不依赖本机 Redis
+warp:
+  market:
+    subscription:
+      enabled: false
+
+server:
+  port: 8084

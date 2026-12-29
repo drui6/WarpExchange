@@ -1,4 +1,4 @@
-package com.warpexchange.api;
+package com.warpexchange.push;
 
 // Spring Bean 声明与配置类注解
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;

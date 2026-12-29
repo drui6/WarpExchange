@@ -1,4 +1,4 @@
-package com.warpexchange.api;
+package com.warpexchange.push;
 
 // Redis 字符串模板：读取 quotation 进程写入的行情快照
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -23,7 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>快照由 quotation 进程计算并写 Redis，本类只负责转发：
  * 新连接读快照推一份，之后订阅 market-updated 频道实时广播。
- * API 多实例时每个实例都订阅，各推各的连接。
+ * 推送进程多实例时每个实例都订阅，各推各的连接。
  */
 @Component
 public class MarketWebSocketHandler extends TextWebSocketHandler {
@@ -106,7 +106,7 @@ public class MarketWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
-    /** 无参广播：读 Redis 最新快照再广播，写接口后调用。 */
+    /** 无参广播：读 Redis 最新快照再广播。 */
     public void broadcast() {
         broadcast(redisTemplate.opsForValue().get(SNAPSHOT_KEY));
     }

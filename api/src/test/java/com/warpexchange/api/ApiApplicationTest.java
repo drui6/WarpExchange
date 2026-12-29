@@ -17,8 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
- * API 骨架测试：验证应用上下文能启动，定序器、行情推送等 Bean 以单例注册，
- * 且不含本地交易引擎与本地行情计算。
+ * API 骨架测试：验证应用上下文能启动，定序器、用户服务等 Bean 以单例注册，
+ * 且不含本地交易引擎、本地行情计算与 WebSocket 推送。
  */
 @SpringBootTest(classes = ApiApplication.class, webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class ApiApplicationTest {
@@ -35,7 +35,7 @@ class ApiApplicationTest {
     @Value("${server.port}")
     private int serverPort;
 
-    /** 定序器、用户服务、事件组件、引擎客户端与推送处理器应作为单例 Bean 存在。 */
+    /** 定序器、用户服务、事件组件与引擎客户端应作为单例 Bean 存在。 */
     @Test
     void contextShouldExposeCoreBeansAsSingletonsWithoutLocalEngine() {
         Sequencer sequencer = context.getBean(Sequencer.class);
@@ -43,25 +43,22 @@ class ApiApplicationTest {
         EventStore eventStore = context.getBean(EventStore.class);
         EventProducer eventProducer = context.getBean(EventProducer.class);
         EngineClient engineClient = context.getBean(EngineClient.class);
-        MarketWebSocketHandler marketHandler = context.getBean(MarketWebSocketHandler.class);
 
         assertNotNull(sequencer);
         assertNotNull(userService);
         assertNotNull(eventStore);
         assertNotNull(eventProducer);
         assertNotNull(engineClient);
-        assertNotNull(marketHandler);
         assertSame(sequencer, context.getBean(Sequencer.class));
         assertSame(userService, context.getBean(UserService.class));
         assertSame(eventStore, context.getBean(EventStore.class));
         assertSame(eventProducer, context.getBean(EventProducer.class));
         assertSame(engineClient, context.getBean(EngineClient.class));
-        assertSame(marketHandler, context.getBean(MarketWebSocketHandler.class));
-        // API 进程内不再有本地交易引擎 Bean，也不再有本地行情服务 Bean
+        // API 进程内不再有本地交易引擎、本地行情服务与 WebSocket 推送 Bean
         assertFalse(context.containsBean("tradingEngine"));
         assertFalse(context.containsBean("quotationService"));
         assertFalse(context.containsBean("tradeEventConsumer"));
-        // 测试环境关闭了 Redis 监听容器（warp.market.subscription.enabled=false），不依赖本机 Redis
+        assertFalse(context.containsBean("marketWebSocketHandler"));
         assertFalse(context.containsBean("redisMessageListenerContainer"));
     }
 

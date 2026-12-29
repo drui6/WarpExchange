@@ -40,8 +40,8 @@ import java.util.Map;
  * <p>每道写请求走同一条流水线：验 token → 校验参数 →
  * 定序器发号 → 事件落库 → 同步发 Kafka → 返回受理结果。
  * API 进程内不再持有交易引擎，账本状态由独立引擎消费 Kafka 维护，
- * 充值、下单、撤单都是异步受理，页面靠轮询与 WebSocket 快照看到最终结果。
- * 行情快照由 quotation 进程写 Redis，本类只读快照，不再做行情计算。
+ * 充值、下单、撤单都是异步受理，页面靠轮询资产订单与 push 进程的 WebSocket 快照看到最终结果。
+ * 行情快照由 quotation 进程写 Redis，本类只读快照，不再做行情计算与推送。
  *
  * <p>参数校验是防毒事件的第一道墙：金额、价格、数量小于等于 0 的请求
  * 在这里就被拒，绝不进定序器，否则引擎抛异常会卡死整条事件链。
@@ -57,12 +57,13 @@ import java.util.Map;
 @RequestMapping("/api")
 public class ApiController {
 
+    /** Redis 快照键：quotation 进程写入的最新全量行情快照。 */
+    public static final String SNAPSHOT_KEY = "market:snapshot";
+
     /** 用户服务：注册登录和 token 校验。 */
     private final UserService userService;
     /** 定序器：给每个写请求发全局递增序号。 */
     private final Sequencer sequencer;
-    /** 行情推送处理器：下单、撤单后广播最新快照给浏览器。 */
-    private final MarketWebSocketHandler marketHandler;
     /** 事件存储：定序后、发 Kafka 前把事件落库，作为重启重放的账本源头。 */
     private final EventStore eventStore;
     /** 事件生产者：事件落库后同步发往 Kafka，供下游消费。 */
@@ -79,21 +80,18 @@ public class ApiController {
      *
      * @param userService   用户服务
      * @param sequencer     定序器
-     * @param marketHandler 行情推送处理器
      * @param eventStore    事件存储
      * @param eventProducer 事件生产者
      * @param engineClient  引擎查询客户端
      * @param redisTemplate Redis 字符串模板
      */
     public ApiController(UserService userService, Sequencer sequencer,
-                         MarketWebSocketHandler marketHandler,
                          EventStore eventStore,
                          EventProducer eventProducer,
                          EngineClient engineClient,
                          StringRedisTemplate redisTemplate) {
         this.userService = userService;
         this.sequencer = sequencer;
-        this.marketHandler = marketHandler;
         this.eventStore = eventStore;
         this.eventProducer = eventProducer;
         this.engineClient = engineClient;
@@ -281,8 +279,6 @@ public class ApiController {
         eventStore.save(event);
         // 同步发 Kafka，确认后才返回受理，避免下游缺号
         eventProducer.send(event);
-        // 下单后广播 Redis 最新快照给在线页面
-        marketHandler.broadcast();
         return Map.of("accepted", true, "sequenceId", event.sequenceId());
     }
 
@@ -306,8 +302,6 @@ public class ApiController {
         eventStore.save(event);
         // 同步发 Kafka，确认后才返回受理，避免下游缺号
         eventProducer.send(event);
-        // 撤单后广播 Redis 最新快照给在线页面
-        marketHandler.broadcast();
         return Map.of("orderId", orderId, "cancelled", active,
                 "sequenceId", event.sequenceId());
     }
@@ -372,7 +366,7 @@ public class ApiController {
      * @throws Exception JSON 解析失败时抛出
      */
     private JsonNode snapshot() throws Exception {
-        String json = redisTemplate.opsForValue().get(MarketWebSocketHandler.SNAPSHOT_KEY);
+        String json = redisTemplate.opsForValue().get(SNAPSHOT_KEY);
         return json == null ? objectMapper.createObjectNode()
                 : objectMapper.readTree(json);
     }

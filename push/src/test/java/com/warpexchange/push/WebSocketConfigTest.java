@@ -1,4 +1,4 @@
-package com.warpexchange.api;
+package com.warpexchange.push;
 
 // JUnit 测试注解
 import org.junit.jupiter.api.Test;

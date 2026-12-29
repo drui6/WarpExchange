@@ -303,7 +303,7 @@ function renderSnapshot(snapshot) {
 }
 /** 建立行情 WebSocket 长连接；收到快照就渲染，断线 3 秒后自动重连。 */
 function connectWs() {
-  const ws = new WebSocket("ws://localhost:8081/ws/market");
+  const ws = new WebSocket("ws://localhost:8084/ws/market");
   ws.onmessage = event => renderSnapshot(JSON.parse(event.data));
   ws.onclose = () => setTimeout(connectWs, 3000);
   ws.onerror = () => ws.close();

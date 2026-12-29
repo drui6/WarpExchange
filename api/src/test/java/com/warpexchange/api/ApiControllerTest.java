@@ -12,8 +12,6 @@ import com.warpexchange.sequencer.Sequencer;
 // JUnit 测试注解
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-// Mockito：捕获推送消息内容
-import org.mockito.ArgumentCaptor;
 // HTTP 媒体类型与 MockMvc 测试工具
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -23,9 +21,6 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.kafka.core.KafkaTemplate;
 // Redis 字符串模板：测试替身类型
 import org.springframework.data.redis.core.StringRedisTemplate;
-// WebSocket 文本消息与会话：验证下单、撤单后触发推送
-import org.springframework.web.socket.TextMessage;
-import org.springframework.web.socket.WebSocketSession;
 
 // 金额类型、动态列表、模拟 Kafka 发送回执的并发类型与内存 Redis 存储
 import java.math.BigDecimal;
@@ -56,7 +51,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * API 接口层测试：用 MockMvc 走完整 HTTP 流程（注册登录 → 写请求异步受理 → 查引擎 → 读 Redis 行情快照）。
- * API 进程内无交易引擎与行情计算，引擎查询由 EngineClient 替身模拟，行情接口读 Redis 快照替身。
+ * API 进程内无交易引擎、无行情计算、无 WebSocket 推送，引擎查询由 EngineClient 替身模拟，行情接口读 Redis 快照替身。
  */
 class ApiControllerTest {
 
@@ -73,16 +68,12 @@ class ApiControllerTest {
     private Sequencer sequencer;
     /** 引擎查询客户端替身：模拟独立引擎的资产、订单、盘口查询。 */
     private EngineClient engineClient;
-    /** 行情推送处理器，每个测试重新创建。 */
-    private MarketWebSocketHandler marketHandler;
     /** 事件存储，每个测试重新创建，与用户服务共用同一个内存库。 */
     private EventStore eventStore;
     /** Kafka 模板替身：测试不连接真实 Kafka，但走完整 EventProducer 序列化流程。 */
     private KafkaTemplate<String, String> kafkaTemplate;
     /** 事件生产者，每个测试重新创建。 */
     private EventProducer eventProducer;
-    /** 模拟的浏览器 WebSocket 会话，用来验证推送是否触发。 */
-    private WebSocketSession marketSession;
     /** 模拟 HTTP 请求的 MockMvc。 */
     private MockMvc mockMvc;
     /** 模拟引擎里 alice 的活动订单。 */
@@ -127,13 +118,9 @@ class ApiControllerTest {
         });
         when(engineClient.orderBook()).thenReturn(new ApiController.OrderBookView(
                 List.of(), List.of()));
-        marketHandler = new MarketWebSocketHandler(redisTemplate);
-        marketSession = mock(WebSocketSession.class);
-        when(marketSession.isOpen()).thenReturn(true);
         mockMvc = MockMvcBuilders
                 .standaloneSetup(new ApiController(userService, sequencer,
-                        marketHandler, eventStore, eventProducer,
-                        engineClient, redisTemplate))
+                        eventStore, eventProducer, engineClient, redisTemplate))
                 .build();
         userService.register("alice@example.com", "secret123");
         userService.register("bob@example.com", "secret123");
@@ -202,7 +189,7 @@ class ApiControllerTest {
      * @param minuteKLines MINUTE 周期 K 线 JSON 数组
      */
     private void publishSnapshot(String lastPrice, String minuteKLines) {
-        redisStore.put(MarketWebSocketHandler.SNAPSHOT_KEY,
+        redisStore.put(ApiController.SNAPSHOT_KEY,
                 "{\"type\":\"market\",\"lastPrice\":\"" + lastPrice + "\","
                         + "\"buyOrders\":[],\"sellOrders\":[],"
                         + "\"klines\":{\"SECOND\":[],\"MINUTE\":" + minuteKLines
@@ -412,7 +399,6 @@ class ApiControllerTest {
         publishSnapshot("60000",
                 "[{\"startTime\":1700000000000,\"open\":\"60000\",\"high\":\"60000\","
                         + "\"low\":\"60000\",\"close\":\"60000\",\"volume\":\"1\",\"tradeCount\":1}]");
-        marketHandler.afterConnectionEstablished(marketSession);
 
         postJson("/api/deposit", aliceToken,
                 "{\"assetType\":\"BTC\",\"amount\":1.000000000000000000}", 200);
@@ -429,13 +415,6 @@ class ApiControllerTest {
         assertEquals("60000", MAPPER.readTree(
                 mockMvc.perform(get("/api/ticker")).andReturn().getResponse().getContentAsString())
                 .get("lastPrice").asText());
-
-        // WebSocket 连接建立时推送的 Redis 快照同样不带尾零
-        ArgumentCaptor<TextMessage> captor = ArgumentCaptor.forClass(TextMessage.class);
-        verify(marketSession, times(1)).sendMessage(captor.capture());
-        String snapshot = captor.getValue().getPayload();
-        assertTrue(snapshot.contains("\"lastPrice\":\"60000\""), snapshot);
-        assertFalse(snapshot.contains("000000000000000000"), snapshot);
     }
 
     /** 注册响应不泄露密码哈希和明文密码。 */
@@ -451,29 +430,5 @@ class ApiControllerTest {
         String body = result.getResponse().getContentAsString();
         assertFalse(body.contains("passwordHash"));
         assertFalse(body.contains("secret123"));
-    }
-
-    /** 下单和撤单各广播一次 Redis 最新快照；充值和参数校验失败不广播。 */
-    @Test
-    void createAndCancelOrderShouldBroadcastMarketSnapshot() throws Exception {
-        publishSnapshot("60000",
-                "[{\"startTime\":1700000000000,\"open\":\"60000\",\"high\":\"60000\","
-                        + "\"low\":\"60000\",\"close\":\"60000\",\"volume\":\"1\",\"tradeCount\":1}]");
-        // 连接建立时推一份当前快照
-        marketHandler.afterConnectionEstablished(marketSession);
-        verify(marketSession, times(1)).sendMessage(any(TextMessage.class));
-
-        // 充值不改变盘口和行情，不广播
-        postJson("/api/deposit", aliceToken, "{\"assetType\":\"USD\",\"amount\":60000}", 200);
-        verify(marketSession, times(1)).sendMessage(any(TextMessage.class));
-
-        // 下单后广播一次
-        postJson("/api/orders", aliceToken,
-                "{\"direction\":\"BUY\",\"price\":59000,\"quantity\":1}", 200);
-        verify(marketSession, times(2)).sendMessage(any(TextMessage.class));
-
-        // 撤单后再广播一次
-        postJson("/api/orders/42/cancel", aliceToken, null, 200);
-        verify(marketSession, times(3)).sendMessage(any(TextMessage.class));
     }
 }

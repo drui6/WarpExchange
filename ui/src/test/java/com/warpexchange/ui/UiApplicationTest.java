@@ -36,7 +36,7 @@ class UiApplicationTest {
         assertEquals(8080, serverPort);
     }
 
-    /** 静态交易页面 index.html 存在，指向 API 8081 和行情 WebSocket，行情不再走 HTTP 轮询。 */
+    /** 静态交易页面 index.html 存在，指向 API 8081 和推送进程 8084 的行情 WebSocket，行情不再走 HTTP 轮询。 */
     @Test
     void staticIndexHtmlShouldBePackaged() throws Exception {
         ClassPathResource page = new ClassPathResource("static/index.html");
@@ -45,7 +45,8 @@ class UiApplicationTest {
         assertTrue(html.contains("Warp Exchange"));
         assertTrue(html.contains("http://localhost:8081/api"));
         // 行情改走 WebSocket 推送：连接地址、周期切换本地重绘、refreshAll 里不再调 refreshMarket
-        assertTrue(html.contains("ws://localhost:8081/ws/market"));
+        assertTrue(html.contains("ws://localhost:8084/ws/market"));
+        assertFalse(html.contains("ws://localhost:8081/ws/market"));
         assertTrue(html.contains("if (lastSnapshot) renderSnapshot(lastSnapshot)"));
         assertFalse(html.contains("refreshMarket();"));
         // 写请求改为异步受理：不再引用旧的 success / matches 字段

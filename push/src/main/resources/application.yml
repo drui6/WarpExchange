@@ -1,0 +1,12 @@
+# 推送系统独立进程配置：维持 WebSocket 长连接，订阅 Redis 行情频道广播
+server:
+  # 推送进程端口：页面 WebSocket 直连这里
+  port: 8084
+spring:
+  application:
+    name: warp-push
+  # Redis：读取 market:snapshot 快照并订阅 market-updated 频道
+  data:
+    redis:
+      host: localhost
+      port: 6379

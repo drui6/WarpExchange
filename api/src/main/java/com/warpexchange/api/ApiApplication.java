@@ -13,7 +13,8 @@ import org.springframework.context.annotation.Bean;
  * <p>API 进程内不持有交易引擎，也不做行情计算：写请求走 校验 → 定序发号 →
  * 事件落库 → 同步发 Kafka sequenced-events，由独立引擎进程消费并维护账本；
  * 查询资产、订单、盘口走 EngineClient 问独立引擎；
- * 行情快照由 quotation 进程计算并写入 Redis，API 只负责读取与推送。
+ * 行情快照由 quotation 进程计算并写入 Redis，API 只读快照，
+ * WebSocket 推送由独立 push 进程负责。
  *
  * <p>事件落库后，定序器从事件表最大序号续号；
  * 登录态与行情快照都在 Redis，API 重启不丢。
