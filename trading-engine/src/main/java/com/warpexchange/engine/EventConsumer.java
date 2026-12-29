@@ -2,14 +2,19 @@ package com.warpexchange.engine;
 
 // JSON 反序列化：把消息体还原成 SequencedEvent
 import com.fasterxml.jackson.databind.ObjectMapper;
-// 定序事件与成交事件格式
+// 定序事件、成交事件与已处理通知格式
+import com.warpexchange.common.event.ProcessedEvent;
 import com.warpexchange.common.event.SequencedEvent;
 import com.warpexchange.common.event.TradeEvent;
-// Spring Kafka 监听注解与手动确认接口
+// Spring Kafka 监听注解、手动确认接口与发送模板
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.Acknowledgment;
 // Spring 组件注解：注册为容器 Bean
 import org.springframework.stereotype.Component;
+
+// 同步等待 Kafka 确认所需的并发类型
+import java.util.concurrent.TimeUnit;
 
 /**
  * 事件消费者：从 Kafka 接收定序事件喂给引擎。
@@ -18,14 +23,22 @@ import org.springframework.stereotype.Component;
  * 重复事件引擎自动丢弃，照常 ack；
  * GAP 说明缺号，不 ack 并抛异常，等补齐或人工介入，
  * 绝不跳号处理，跳号就是账本错位。
+ *
+ * <p>每处理完一个事件都在 ack 前发一条已处理通知到 processed-events，
+ * 下游（quotation）据此刷新行情快照，挂单、撤单不产生交也能及时更新盘口。
  */
 @Component
 public class EventConsumer {
+
+    /** 已处理通知主题名：引擎每处理完一个定序事件发一条。 */
+    public static final String PROCESSED_TOPIC = "processed-events";
 
     /** 引擎状态：持有重放后的 TradingEngine 实例。 */
     private final EngineState engineState;
     /** 成交事件生产者：ack 前把本次撮合结果发布到 trade-events。 */
     private final TradeEventProducer tradeEventProducer;
+    /** Kafka 模板：ack 前把已处理通知发到 processed-events。 */
+    private final KafkaTemplate<String, String> kafkaTemplate;
     /** JSON 反序列化工具：把消息体还原成定序事件。 */
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -34,10 +47,13 @@ public class EventConsumer {
      *
      * @param engineState        引擎状态
      * @param tradeEventProducer 成交事件生产者
+     * @param kafkaTemplate      Kafka 模板，用于发送已处理通知
      */
-    public EventConsumer(EngineState engineState, TradeEventProducer tradeEventProducer) {
+    public EventConsumer(EngineState engineState, TradeEventProducer tradeEventProducer,
+                         KafkaTemplate<String, String> kafkaTemplate) {
         this.engineState = engineState;
         this.tradeEventProducer = tradeEventProducer;
+        this.kafkaTemplate = kafkaTemplate;
     }
 
     /**
@@ -61,6 +77,11 @@ public class EventConsumer {
                 match.takerOrder().getOrderId(),
                 match.makerOrder().getOrderId(),
                 match.price(), match.quantity(), event.createdAt())));
+        // 成交事件发布之后、ack 之前发已处理通知，此时引擎状态与盘口已是最新
+        kafkaTemplate.send(PROCESSED_TOPIC, String.valueOf(event.sequenceId()),
+                        objectMapper.writeValueAsString(
+                                new ProcessedEvent(event.sequenceId(), event.type())))
+                .get(5, TimeUnit.SECONDS);
         // 重复事件（DUPLICATE）也确认偏移量，不阻塞后续事件
         ack.acknowledge();
         System.out.println("已处理事件 seq=" + event.sequenceId()

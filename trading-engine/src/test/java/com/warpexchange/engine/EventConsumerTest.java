@@ -5,7 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 // 公共模型：资产类型、买卖方向
 import com.warpexchange.common.AssetType;
 import com.warpexchange.common.Direction;
-// 定序事件与成交事件格式
+// 定序事件、成交事件与已处理通知格式
+import com.warpexchange.common.event.EventType;
+import com.warpexchange.common.event.ProcessedEvent;
 import com.warpexchange.common.event.SequencedEvent;
 import com.warpexchange.common.event.TradeEvent;
 // JUnit 测试注解
@@ -73,10 +75,10 @@ class EventConsumerTest {
         return new EngineState(jdbcTemplate);
     }
 
-    /** 构造消费者，注入引擎状态与成交事件生产者。 */
+    /** 构造消费者，注入引擎状态、成交事件生产者与 Kafka 模板。 */
     private static EventConsumer newConsumer(EngineState state,
                                              KafkaTemplate<String, String> kafkaTemplate) {
-        return new EventConsumer(state, new TradeEventProducer(kafkaTemplate));
+        return new EventConsumer(state, new TradeEventProducer(kafkaTemplate), kafkaTemplate);
     }
 
     /** 构造一个默认确认成功的 KafkaTemplate 替身。 */
@@ -100,13 +102,15 @@ class EventConsumerTest {
         String json = MAPPER.writeValueAsString(deposit);
 
         consumer.onEvent(json, ack);
-        // 充值无成交，不发布成交事件
+        // 充值无成交，不发布成交事件；但处理完仍发一条已处理通知
         verify(kafkaTemplate, never()).send(eq(TradeEventProducer.TOPIC),
                 anyString(), anyString());
 
-        // 重复投递同一事件：引擎返回 DUPLICATE，照常 ack
+        // 重复投递同一事件：引擎返回 DUPLICATE，照常 ack，已处理通知照发
         consumer.onEvent(json, ack);
         verify(ack, times(2)).acknowledge();
+        verify(kafkaTemplate, times(2)).send(eq(EventConsumer.PROCESSED_TOPIC),
+                eq("1"), anyString());
     }
 
     /** 缺号（GAP）时不 ack、不发布成交并抛异常，绝不跳号处理。 */
@@ -124,6 +128,9 @@ class EventConsumerTest {
         assertTrue(e.getMessage().contains("event gap at sequence 3"));
         verify(ack, never()).acknowledge();
         verify(kafkaTemplate, never()).send(eq(TradeEventProducer.TOPIC),
+                anyString(), anyString());
+        // 缺号状态没变，不发已处理通知
+        verify(kafkaTemplate, never()).send(eq(EventConsumer.PROCESSED_TOPIC),
                 anyString(), anyString());
     }
 
@@ -160,6 +167,16 @@ class EventConsumerTest {
         TradeEvent trade = MAPPER.readValue(jsonCaptor.getValue(), TradeEvent.class);
         assertEquals(new TradeEvent(4, 4, 3, new BigDecimal("60000"),
                 new BigDecimal("1"), 1003L), trade);
+
+        // 每个已处理事件（含挂单、充值）都发了通知，4 号通知带序号与类型
+        verify(kafkaTemplate, times(4)).send(eq(EventConsumer.PROCESSED_TOPIC),
+                anyString(), anyString());
+        ArgumentCaptor<String> processedCaptor = ArgumentCaptor.forClass(String.class);
+        verify(kafkaTemplate).send(eq(EventConsumer.PROCESSED_TOPIC), eq("4"),
+                processedCaptor.capture());
+        ProcessedEvent processed = MAPPER.readValue(processedCaptor.getValue(),
+                ProcessedEvent.class);
+        assertEquals(new ProcessedEvent(4, EventType.CREATE_ORDER), processed);
     }
 
     /** 成交事件发布失败时抛异常且不 ack，原事件可被重投。 */
@@ -189,7 +206,30 @@ class EventConsumerTest {
             }
             consumer.onEvent(MAPPER.writeValueAsString(event), ack);
         }
-        // 前三条已 ack，触发成交的第 4 条未 ack
+        // 前三条已 ack，触发成交的第 4 条未 ack，成交发布失败时已处理通知也不发
         verify(ack, times(3)).acknowledge();
+        verify(kafkaTemplate, never()).send(eq(EventConsumer.PROCESSED_TOPIC),
+                eq("4"), anyString());
+    }
+
+    /** 已处理通知发布失败时抛异常且不 ack，原事件重投后靠引擎去重不会重复成交。 */
+    @Test
+    void shouldNotAckWhenProcessedPublishFails() throws Exception {
+        KafkaTemplate<String, String> kafkaTemplate = okKafkaTemplate();
+        CompletableFuture<Object> failed = new CompletableFuture<>();
+        failed.completeExceptionally(new RuntimeException("broker down"));
+        when(kafkaTemplate.send(eq(EventConsumer.PROCESSED_TOPIC), eq("1"), anyString()))
+                .thenReturn((CompletableFuture) failed);
+        EngineState state = newEngineState();
+        EventConsumer consumer = newConsumer(state, kafkaTemplate);
+        Acknowledgment ack = mock(Acknowledgment.class);
+        SequencedEvent deposit = SequencedEvent.deposit(1, 0, 1000L, 2,
+                AssetType.USD, new BigDecimal("100"));
+
+        assertThrows(Exception.class,
+                () -> consumer.onEvent(MAPPER.writeValueAsString(deposit), ack));
+        verify(ack, never()).acknowledge();
+        // 事件本身已处理，只是通知没发出去
+        assertEquals(1, state.engine().getLastProcessedSequenceId());
     }
 }
