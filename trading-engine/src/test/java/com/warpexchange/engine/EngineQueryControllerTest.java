@@ -41,6 +41,8 @@ class EngineQueryControllerTest {
 
     /** MockMvc：走完整 HTTP 路由但不启动容器。 */
     private MockMvc mockMvc;
+    /** 内存事件表：供各测试追加事件后重建引擎。 */
+    private JdbcTemplate jdbcTemplate;
 
     /** 准备 H2 事件表、写入测试事件并构造引擎查询控制器。 */
     @BeforeEach
@@ -51,7 +53,7 @@ class EngineQueryControllerTest {
                 + ";MODE=MySQL;DB_CLOSE_DELAY=-1");
         dataSource.setUsername("sa");
         dataSource.setPassword("");
-        JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+        jdbcTemplate = new JdbcTemplate(dataSource);
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS sequenced_events (
                     sequence_id BIGINT NOT NULL,
@@ -139,5 +141,32 @@ class EngineQueryControllerTest {
         assertEquals(1, book.get("buyOrders").size());
         assertEquals(0, book.get("sellOrders").size());
         assertEquals("50000", book.get("buyOrders").get(0).get("price").asText());
+    }
+
+    /** 历史订单接口：包含已撤销订单，按创建时间倒序，且不影响活动订单接口。 */
+    @Test
+    void orderHistoryShouldIncludeCancelledOrdersInReverseCreatedOrder() throws Exception {
+        // 撤掉订单 2，再给同一用户下订单 4
+        insert(jdbcTemplate, SequencedEvent.cancelOrder(3, 2, 1002L, 2, 2));
+        insert(jdbcTemplate, SequencedEvent.createOrder(4, 3, 1003L, 2,
+                Direction.BUY, new BigDecimal("40000"), new BigDecimal("1")));
+        mockMvc = MockMvcBuilders
+                .standaloneSetup(new EngineQueryController(new EngineState(jdbcTemplate)))
+                .build();
+
+        JsonNode history = getJson("/internal/orders/2/history");
+        assertEquals(2, history.size());
+        assertEquals(4, history.get(0).get("orderId").asLong());
+        assertEquals("OPEN", history.get(0).get("status").asText());
+        assertEquals(2, history.get(1).get("orderId").asLong());
+        assertEquals("CANCELLED", history.get(1).get("status").asText());
+        assertEquals("50000", history.get(1).get("price").asText());
+        assertEquals("0.5", history.get(1).get("quantity").asText());
+
+        // 没有订单的用户返回空数组；活动订单接口只看到未撤的那笔
+        assertEquals(0, getJson("/internal/orders/3/history").size());
+        JsonNode active = getJson("/internal/orders/2");
+        assertEquals(1, active.size());
+        assertEquals(4, active.get(0).get("orderId").asLong());
     }
 }

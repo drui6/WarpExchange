@@ -86,6 +86,12 @@ class SnapshotPublisherTest {
         assertEquals("60000", minute.get("open").asText());
         assertEquals("1", minute.get("volume").asText());
         assertEquals(1, minute.get("tradeCount").asLong());
+        // 最近成交：金额去尾零，时间戳为毫秒数
+        JsonNode ticks = snapshot.get("ticks");
+        assertEquals(1, ticks.size());
+        assertEquals("60000", ticks.get(0).get("price").asText());
+        assertEquals("1", ticks.get(0).get("quantity").asText());
+        assertEquals(1_700_000_040_000L, ticks.get(0).get("createdAt").asLong());
         assertTrue(!jsonCaptor.getValue().contains("000000000000000000"));
     }
 }

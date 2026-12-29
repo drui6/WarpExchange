@@ -105,6 +105,7 @@ class ApiControllerTest {
             }
             return userId == 3 ? bobOrders : List.of();
         });
+        when(engineClient.orderHistory(anyLong())).thenReturn(List.of());
         when(engineClient.orderBook()).thenReturn(new ApiController.OrderBookView(
                 List.of(), List.of()));
         mockMvc = MockMvcBuilders
@@ -218,6 +219,7 @@ class ApiControllerTest {
         getJson("/api/assets", null, 401);
         getJson("/api/assets", "bad-token", 401);
         getJson("/api/orders", null, 401);
+        getJson("/api/orders/history", null, 401);
         postJson("/api/deposit", null,
                 "{\"assetType\":\"USD\",\"amount\":1000}", 401);
         postJson("/api/orders/1/cancel", null, null, 401);
@@ -328,6 +330,30 @@ class ApiControllerTest {
         assertEquals(1, book.get("sellOrders").size());
         assertEquals(0, new BigDecimal("60000").compareTo(
                 book.get("sellOrders").get(0).get("price").decimalValue()));
+    }
+
+    /** 历史订单接口：按当前登录用户转发引擎，保留状态字段，与活动订单路径不冲突。 */
+    @Test
+    void orderHistoryShouldDelegateToEngineClientWithCurrentUser() throws Exception {
+        when(engineClient.orderHistory(2)).thenReturn(List.of(
+                new ApiController.OrderView(42, 2, Direction.BUY,
+                        new BigDecimal("59000"), new BigDecimal("1"),
+                        new BigDecimal("0"), "FULLY_FILLED", 2000L)));
+
+        JsonNode history = getJson("/api/orders/history", aliceToken, 200);
+        assertEquals(1, history.size());
+        assertEquals(42, history.get(0).get("orderId").asLong());
+        assertEquals("FULLY_FILLED", history.get(0).get("status").asText());
+        assertEquals(0, new BigDecimal("59000").compareTo(
+                history.get(0).get("price").decimalValue()));
+        verify(engineClient).orderHistory(2);
+
+        // bob 查历史走自己的 userId，不会看到 alice 的订单
+        assertEquals(0, getJson("/api/orders/history", bobToken, 200).size());
+        verify(engineClient).orderHistory(3);
+
+        // 活动订单接口仍走 /api/orders，不受历史路径影响
+        assertEquals(0, getJson("/api/orders", aliceToken, 200).size());
     }
 
     /** Redis 里还没有快照时：ticker 最新价为空字符串，K 线为空数组，非法周期也返回空数组而非 400。 */

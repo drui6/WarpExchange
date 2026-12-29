@@ -82,7 +82,13 @@ public class SnapshotPublisher {
                             "SECOND", klineViews(KLineInterval.SECOND),
                             "MINUTE", klineViews(KLineInterval.MINUTE),
                             "HOUR", klineViews(KLineInterval.HOUR),
-                            "DAY", klineViews(KLineInterval.DAY)));
+                            "DAY", klineViews(KLineInterval.DAY)),
+                    "ticks", quotationService.getRecentTicks().stream()
+                            .map(t -> Map.of(
+                                    "price", fmt(t.price()),
+                                    "quantity", fmt(t.quantity()),
+                                    "createdAt", t.createdAt()))
+                            .toList());
             String json = objectMapper.writeValueAsString(snapshot);
             redisTemplate.opsForValue().set(SNAPSHOT_KEY, json);
             redisTemplate.convertAndSend(CHANNEL, json);

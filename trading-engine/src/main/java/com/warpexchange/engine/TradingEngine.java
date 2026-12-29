@@ -106,6 +106,11 @@ public class TradingEngine {
         return orderService.getOrders(userId);
     }
 
+    /** 查用户全部订单（含已成交、已撤销），按创建时间倒序。 */
+    public List<OrderEntity> getAllOrders(long userId) {
+        return orderService.getAllOrders(userId);
+    }
+
     /** 买盘盘口（排队顺序）。 */
     public List<OrderEntity> getBuyBook() {
         return matchingEngine.getBuyBook();

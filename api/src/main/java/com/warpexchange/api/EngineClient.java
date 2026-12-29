@@ -69,6 +69,20 @@ public class EngineClient {
     }
 
     /**
+     * 查某用户全部订单（含历史）视图列表。
+     *
+     * @param userId 用户 ID
+     * @return 历史订单视图列表，按创建时间倒序
+     */
+    public List<ApiController.OrderView> orderHistory(long userId) {
+        return restClient.get()
+                .uri("/internal/orders/{userId}/history", userId)
+                .retrieve()
+                .body(new ParameterizedTypeReference<>() {
+                });
+    }
+
+    /**
      * 查盘口：买盘降序、卖盘升序。
      *
      * @return 买盘与卖盘订单视图

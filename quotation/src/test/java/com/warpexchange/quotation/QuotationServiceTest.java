@@ -172,6 +172,26 @@ class QuotationServiceTest {
         assertAmount("59999.5", service.getLastPrice());
     }
 
+    /** 最近成交：新的在前，最多保留 50 笔，超出后淘汰最旧的。 */
+    @Test
+    void recentTicksShouldKeepLatestFiftyInNewestFirstOrder() {
+        QuotationService service = new QuotationService();
+        assertTrue(service.getRecentTicks().isEmpty());
+
+        for (int i = 0; i < 60; i++) {
+            service.onTick(new Tick(bd(String.valueOf(60000 + i)), bd("1"),
+                    MINUTE_ALIGNED + i * 1000L));
+        }
+
+        List<Tick> ticks = service.getRecentTicks();
+        assertEquals(50, ticks.size());
+        // 最新一笔在最前，最旧保留的是第 10 笔（价格 60010）
+        assertAmount("60059", ticks.get(0).price());
+        assertEquals(MINUTE_ALIGNED + 59_000L, ticks.get(0).createdAt());
+        assertAmount("60010", ticks.get(49).price());
+        assertEquals(MINUTE_ALIGNED + 10_000L, ticks.get(49).createdAt());
+    }
+
     /** 四种周期各自独立聚合：跨分钟但同小时的两笔，分钟线两根、小时线和日线各一根。 */
     @Test
     void intervalsShouldBeAggregatedIndependently() {

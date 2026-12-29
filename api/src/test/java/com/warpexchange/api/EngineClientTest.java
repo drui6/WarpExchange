@@ -76,6 +76,30 @@ class EngineClientTest {
         assertEquals(0, new BigDecimal("0.5").compareTo(orders.get(0).quantity()));
     }
 
+    /** 历史订单接口：路径 /internal/orders/{userId}/history，状态与字符串金额正确映射。 */
+    @Test
+    void orderHistoryShouldDeserializeAllStatuses() {
+        server.expect(requestTo("http://localhost:8082/internal/orders/2/history"))
+                .andRespond(withSuccess("""
+                        [{"orderId":4,"userId":2,"direction":"SELL","price":"61000",
+                          "quantity":"0.5","unfilledQuantity":"0","status":"FULLY_FILLED",
+                          "createdAt":1002},
+                         {"orderId":2,"userId":2,"direction":"BUY","price":"50000",
+                          "quantity":"0.5","unfilledQuantity":"0.5","status":"CANCELLED",
+                          "createdAt":1001}]
+                        """, MediaType.APPLICATION_JSON));
+
+        var history = engineClient.orderHistory(2);
+
+        server.verify();
+        assertEquals(2, history.size());
+        assertEquals(4, history.get(0).orderId());
+        assertEquals("FULLY_FILLED", history.get(0).status());
+        assertEquals(0, new BigDecimal("61000").compareTo(history.get(0).price()));
+        assertEquals(2, history.get(1).orderId());
+        assertEquals("CANCELLED", history.get(1).status());
+    }
+
     /** 盘口接口：引擎 Map 的 buyOrders、sellOrders 能映射成 OrderBookView。 */
     @Test
     void orderBookShouldDeserializeBuyAndSellLists() {

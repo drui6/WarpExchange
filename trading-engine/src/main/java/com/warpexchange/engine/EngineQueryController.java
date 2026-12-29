@@ -124,6 +124,18 @@ public class EngineQueryController {
     }
 
     /**
+     * 查某用户全部订单，含历史。
+     *
+     * @param userId 用户 ID
+     * @return 该用户全部订单视图列表，按创建时间倒序
+     */
+    @GetMapping("/orders/{userId}/history")
+    public List<OrderView> orderHistory(@PathVariable long userId) {
+        return engineState.engine().getAllOrders(userId).stream()
+                .map(OrderView::of).toList();
+    }
+
+    /**
      * 查盘口：买盘降序、卖盘升序。
      *
      * @return 买盘与卖盘订单视图列表

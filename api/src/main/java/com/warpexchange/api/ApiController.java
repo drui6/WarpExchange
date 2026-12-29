@@ -295,6 +295,18 @@ public class ApiController {
         return engineClient.orders(requireUserId(authorization));
     }
 
+    /**
+     * 查询当前登录用户的历史订单（含已成交、已撤销）。
+     *
+     * @param authorization 请求头 Authorization: Bearer token
+     * @return 全部订单视图列表，按创建时间倒序
+     */
+    @GetMapping("/orders/history")
+    public List<OrderView> orderHistory(@RequestHeader(value = "Authorization", required = false)
+                                        String authorization) {
+        return engineClient.orderHistory(requireUserId(authorization));
+    }
+
     // ---------- 盘口（公开） ----------
 
     /**

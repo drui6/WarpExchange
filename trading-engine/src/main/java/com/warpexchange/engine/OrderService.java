@@ -10,7 +10,9 @@ import java.math.BigDecimal;
 import java.util.List;
 // Map 接口
 import java.util.Map;
-// 并发安全的 Map：活动订单双索引
+// 比较器：历史订单按创建时间倒序
+import java.util.Comparator;
+// 并发安全的 Map：活动订单双索引与全量档案
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -34,6 +36,8 @@ public class OrderService {
     private final Map<Long, OrderEntity> activeOrders = new ConcurrentHashMap<>();
     /** 活动订单索引二：用户 ID →（订单 ID → 订单）。 */
     private final Map<Long, Map<Long, OrderEntity>> userOrders = new ConcurrentHashMap<>();
+    /** 全部订单档案：含已成交、已撤销，供历史查询。 */
+    private final Map<Long, OrderEntity> allOrders = new ConcurrentHashMap<>();
 
     /**
      * 创建订单服务。
@@ -69,6 +73,7 @@ public class OrderService {
         activeOrders.put(orderId, order);
         userOrders.computeIfAbsent(userId, id -> new ConcurrentHashMap<>())
                 .put(orderId, order);
+        allOrders.put(order.getOrderId(), order);
         return order;
     }
 
@@ -81,6 +86,14 @@ public class OrderService {
     public List<OrderEntity> getOrders(long userId) {
         Map<Long, OrderEntity> orders = userOrders.get(userId);
         return orders == null ? List.of() : List.copyOf(orders.values());
+    }
+
+    /** 查某用户全部订单，按创建时间倒序。 */
+    public List<OrderEntity> getAllOrders(long userId) {
+        return allOrders.values().stream()
+                .filter(order -> order.getUserId() == userId)
+                .sorted(Comparator.comparingLong(OrderEntity::getCreatedAt).reversed())
+                .toList();
     }
 
     /**

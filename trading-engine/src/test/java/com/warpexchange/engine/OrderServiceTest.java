@@ -146,6 +146,40 @@ class OrderServiceTest {
         assertEquals(2, orderService.getOrders(BUYER).size());
     }
 
+    /** 全量档案保留已撤销订单，按创建时间倒序且只返回指定用户。 */
+    @Test
+    void getAllOrdersShouldKeepCancelledOrdersInReverseCreatedOrder() {
+        AssetService assetService = new AssetService();
+        assetService.deposit(BUYER, AssetType.USD, new BigDecimal("500000"));
+        assetService.deposit(SELLER, AssetType.BTC, new BigDecimal("1"));
+        OrderService orderService = new OrderService(assetService);
+
+        OrderEntity first = orderService.createOrder(1L, 1001L, BUYER, Direction.BUY,
+                new BigDecimal("50000"), new BigDecimal("1"), 100L);
+        OrderEntity second = orderService.createOrder(2L, 1002L, BUYER, Direction.BUY,
+                new BigDecimal("40000"), new BigDecimal("1"), 300L);
+        OrderEntity third = orderService.createOrder(3L, 1003L, BUYER, Direction.BUY,
+                new BigDecimal("30000"), new BigDecimal("1"), 200L);
+        OrderEntity sellerOrder = orderService.createOrder(4L, 2001L, SELLER, Direction.SELL,
+                new BigDecimal("60000"), new BigDecimal("1"), 250L);
+
+        // 撤销第一笔：活动名单移除，但档案里必须还在
+        first.cancel();
+        orderService.removeOrder(first);
+
+        assertEquals(2, orderService.getOrders(BUYER).size());
+        List<OrderEntity> history = orderService.getAllOrders(BUYER);
+        assertEquals(3, history.size());
+        assertSame(second, history.get(0));
+        assertSame(third, history.get(1));
+        assertSame(first, history.get(2));
+        assertEquals(OrderStatus.CANCELLED, history.get(2).getStatus());
+        // 其他用户只能看到自己的档案
+        assertEquals(1, orderService.getAllOrders(SELLER).size());
+        assertSame(sellerOrder, orderService.getAllOrders(SELLER).get(0));
+        assertTrue(orderService.getAllOrders(999L).isEmpty());
+    }
+
     /** 移除订单同步清两个索引，重复移除抛异常暴露状态异常。 */
     @Test
     void removeOrderShouldCleanBothIndexesAndRejectDoubleRemoval() {

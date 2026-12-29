@@ -8,6 +8,9 @@ import java.util.EnumMap;
 import java.util.List;
 // Map 接口
 import java.util.Map;
+// 双端队列：最近成交环形队列
+import java.util.Deque;
+import java.util.concurrent.ConcurrentLinkedDeque;
 // 红黑树：按桶起始时间排序存 K 线
 import java.util.TreeMap;
 
@@ -41,6 +44,9 @@ public class QuotationService {
     /** 最新成交价，没成交过为 null。 */
     private BigDecimal lastPrice;
 
+    /** 最近成交，最多保留 50 笔，新的在前。 */
+    private final Deque<Tick> recentTicks = new ConcurrentLinkedDeque<>();
+
     /** 创建行情服务：为四种周期各初始化一个空的 K 线表。 */
     public QuotationService() {
         for (KLineInterval interval : KLineInterval.values()) {
@@ -55,6 +61,10 @@ public class QuotationService {
      */
     public synchronized void onTick(Tick tick) {
         lastPrice = tick.price();
+        recentTicks.addFirst(new Tick(tick.price(), tick.quantity(), tick.createdAt()));
+        while (recentTicks.size() > 50) {
+            recentTicks.removeLast();
+        }
         for (KLineInterval interval : KLineInterval.values()) {
             long bucket = interval.bucketStart(tick.createdAt());
             TreeMap<Long, KLine> kLines = kLinesByInterval.get(interval);
@@ -83,5 +93,10 @@ public class QuotationService {
     /** 最新成交价。 */
     public synchronized BigDecimal getLastPrice() {
         return lastPrice;
+    }
+
+    /** 最近成交，新的在前，最多 50 笔。 */
+    public List<Tick> getRecentTicks() {
+        return List.copyOf(recentTicks);
     }
 }

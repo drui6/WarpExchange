@@ -81,6 +81,35 @@ class TradingEngineTest {
         assertTrue(engine.checkTotalZero());
     }
 
+    /** 历史订单：完全成交和撤销的订单都保留，按创建时间倒序。 */
+    @Test
+    void getAllOrdersShouldIncludeFilledAndCancelledOrders() {
+        TradingEngine engine = new TradingEngine();
+        engine.deposit(3, AssetType.BTC, bd("1"));
+        engine.deposit(2, AssetType.USD, bd("100000"));
+
+        // 卖家挂 1 BTC，买家吃单全额成交
+        engine.createOrder(1, 1, 3, Direction.SELL, bd("60000"), bd("1"), 1000);
+        engine.createOrder(2, 2, 2, Direction.BUY, bd("61000"), bd("1"), 2000);
+        // 买家再挂一笔低价买单后撤销
+        engine.createOrder(3, 3, 2, Direction.BUY, bd("50000"), bd("0.1"), 3000);
+        assertNotNull(engine.cancelOrder(2, 3));
+
+        assertTrue(engine.getOrders(2).isEmpty());
+        var buyerHistory = engine.getAllOrders(2);
+        assertEquals(2, buyerHistory.size());
+        assertEquals(3L, buyerHistory.get(0).getOrderId());
+        assertEquals(OrderStatus.CANCELLED, buyerHistory.get(0).getStatus());
+        assertEquals(2L, buyerHistory.get(1).getOrderId());
+        assertEquals(OrderStatus.FULLY_FILLED, buyerHistory.get(1).getStatus());
+
+        var sellerHistory = engine.getAllOrders(3);
+        assertEquals(1, sellerHistory.size());
+        assertEquals(OrderStatus.FULLY_FILLED, sellerHistory.get(0).getStatus());
+        assertTrue(engine.getAllOrders(999L).isEmpty());
+        assertTrue(engine.checkTotalZero());
+    }
+
     /** 价格不交叉时双方挂簿，随后各自撤单，冻结资产全额退回。 */
     @Test
     void noMatchThenCancel() {
