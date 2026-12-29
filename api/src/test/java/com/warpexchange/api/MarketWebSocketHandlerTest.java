@@ -3,15 +3,13 @@ package com.warpexchange.api;
 // JSON 解析工具：把推送的快照 JSON 读成树
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-// 公共模型：买卖方向
-import com.warpexchange.common.Direction;
-// 行情服务：准备 K 线数据
-import com.warpexchange.quotation.QuotationService;
 // JUnit 测试注解与断言
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 // Mockito 参数捕获器：取出推送的文本消息
 import org.mockito.ArgumentCaptor;
+// Redis 字符串模板：测试替身类型
+import org.springframework.data.redis.core.StringRedisTemplate;
 // WebSocket 关闭状态、文本消息、会话
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
@@ -19,16 +17,16 @@ import org.springframework.web.socket.WebSocketSession;
 
 // IO 异常：模拟发送失败
 import java.io.IOException;
-// 金额类型
-import java.math.BigDecimal;
-// 列表接口
-import java.util.List;
+// 内存 Map：替身背后的 Redis 存储
+import java.util.Map;
+// 并发 Map 实现：测试内模拟 Redis 键值
+import java.util.concurrent.ConcurrentHashMap;
 
-// 断言：相等 / 为真 / 抛异常
+// 断言：相等 / 抛异常 / 为真
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-// Mockito：模拟 WebSocket 会话、引擎客户端，捕获发送内容
+// Mockito：模拟 WebSocket 会话，捕获发送内容
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
@@ -39,28 +37,26 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 行情推送处理器测试：验证连接时推快照、广播内容、失效连接摘除。
+ * 行情推送处理器测试：验证连接时从 Redis 推快照、广播内容、失效连接摘除。
  */
 class MarketWebSocketHandlerTest {
 
     /** 共享的 JSON 解析器。 */
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    /** 行情服务，每个测试重新创建。 */
-    private QuotationService quotationService;
-    /** 引擎查询客户端替身：提供快照里的盘口。 */
-    private EngineClient engineClient;
+    /** 模拟 Redis 的内存存储，键为快照键、值为快照 JSON。 */
+    private Map<String, String> redisStore;
+    /** Redis 字符串模板替身，测试不依赖本机 Redis。 */
+    private StringRedisTemplate redisTemplate;
     /** 被测的行情推送处理器，每个测试重新创建。 */
     private MarketWebSocketHandler handler;
 
     /** 每个测试前重建依赖。 */
     @BeforeEach
     void setUp() {
-        quotationService = new QuotationService();
-        engineClient = mock(EngineClient.class);
-        when(engineClient.orderBook()).thenReturn(new ApiController.OrderBookView(
-                List.of(), List.of()));
-        handler = new MarketWebSocketHandler(engineClient, quotationService);
+        redisStore = new ConcurrentHashMap<>();
+        redisTemplate = TestRedis.newTemplate(redisStore);
+        handler = new MarketWebSocketHandler(redisTemplate);
     }
 
     /**
@@ -74,21 +70,12 @@ class MarketWebSocketHandlerTest {
         return session;
     }
 
-    /**
-     * 往行情服务喂一笔成交。
-     *
-     * @param price    成交价
-     * @param quantity 成交数量
-     * @param time     成交时间（毫秒时间戳）
-     */
-    private void tick(String price, String quantity, long time) {
-        quotationService.onTick(new QuotationService.Tick(
-                new BigDecimal(price), new BigDecimal(quantity), time));
-    }
-
-    /** 新连接建立后立即收到一份完整快照：最新价空串、盘口空、四周期 K 线为空。 */
+    /** 新连接建立后立即收到 Redis 里的完整快照：最新价空串、盘口空、四周期 K 线为空。 */
     @Test
-    void afterConnectionEstablishedShouldSendEmptySnapshot() throws Exception {
+    void afterConnectionEstablishedShouldSendSnapshotFromRedis() throws Exception {
+        redisStore.put(MarketWebSocketHandler.SNAPSHOT_KEY,
+                "{\"type\":\"market\",\"lastPrice\":\"\",\"buyOrders\":[],\"sellOrders\":[],"
+                        + "\"klines\":{\"SECOND\":[],\"MINUTE\":[],\"HOUR\":[],\"DAY\":[]}}");
         WebSocketSession session = openSession();
 
         handler.afterConnectionEstablished(session);
@@ -105,49 +92,51 @@ class MarketWebSocketHandlerTest {
         }
     }
 
-    /** 广播推送最新价、盘口和四周期 K 线，后续行情变化后再次广播能带上新值。 */
+    /** Redis 里还没有快照时，新连接建立不发消息，等下一次频道通知再推。 */
     @Test
-    void broadcastShouldPushLatestPriceBookAndKLines() throws Exception {
-        // 引擎盘口里有一笔 60000 卖单
-        when(engineClient.orderBook()).thenReturn(new ApiController.OrderBookView(
-                List.of(), List.of(new ApiController.OrderView(
-                        2, 1, Direction.SELL, new BigDecimal("60000"),
-                        new BigDecimal("1"), new BigDecimal("1"), "OPEN", 1001L))));
-        long time = 1_700_000_000_000L;
-        tick("60000", "1", time);
+    void afterConnectionEstablishedShouldSendNothingWhenSnapshotMissing() throws Exception {
         WebSocketSession session = openSession();
+
         handler.afterConnectionEstablished(session);
 
-        JsonNode first = captureMessage(session, 1);
-        assertEquals("60000", first.get("lastPrice").asText());
-        assertEquals(0, first.get("buyOrders").size());
-        assertEquals(1, first.get("sellOrders").size());
-        assertEquals(0, new BigDecimal("60000").compareTo(
-                first.get("sellOrders").get(0).get("price").decimalValue()));
-        JsonNode klines = first.get("klines");
-        for (String interval : new String[]{"SECOND", "MINUTE", "HOUR", "DAY"}) {
-            assertEquals(1, klines.get(interval).size());
-        }
-        JsonNode minute = klines.get("MINUTE").get(0);
-        assertEquals(0, new BigDecimal("60000").compareTo(
-                minute.get("close").decimalValue()));
-        assertEquals(1, minute.get("tradeCount").asLong());
+        verify(session, never()).sendMessage(any(TextMessage.class));
+    }
 
-        // 又来一笔更高价成交，广播的快照应更新最新价和同一分钟 K 线
-        tick("61000", "1", time + 1000);
+    /** 广播把快照 JSON 推给所有连接；无参广播会读 Redis 最新快照，后续变化能带上新值。 */
+    @Test
+    void broadcastShouldPushSnapshotFromRedisToAllSessions() throws Exception {
+        WebSocketSession first = openSession();
+        WebSocketSession second = openSession();
+        handler.afterConnectionEstablished(first);
+        handler.afterConnectionEstablished(second);
+
+        String snapshotV1 = "{\"type\":\"market\",\"lastPrice\":\"60000\",\"buyOrders\":[],"
+                + "\"sellOrders\":[],\"klines\":{}}";
+        handler.broadcast(snapshotV1);
+        assertEquals("60000", captureMessage(first, 1).get("lastPrice").asText());
+        assertEquals("60000", captureMessage(second, 1).get("lastPrice").asText());
+
+        // quotation 写入新快照后，无参广播读 Redis 最新值
+        String snapshotV2 = "{\"type\":\"market\",\"lastPrice\":\"61000\",\"buyOrders\":[],"
+                + "\"sellOrders\":[],\"klines\":{}}";
+        redisStore.put(MarketWebSocketHandler.SNAPSHOT_KEY, snapshotV2);
+        clearInvocations(first, second);
+        handler.broadcast();
+        assertEquals("61000", captureMessage(first, 1).get("lastPrice").asText());
+        assertEquals("61000", captureMessage(second, 1).get("lastPrice").asText());
+    }
+
+    /** 快照为 null（Redis 里还没有快照）时广播直接返回，不向连接发消息。 */
+    @Test
+    void broadcastShouldDoNothingWhenSnapshotIsNull() throws Exception {
+        WebSocketSession session = openSession();
+        handler.afterConnectionEstablished(session);
         clearInvocations(session);
+
+        handler.broadcast(null);
         handler.broadcast();
 
-        JsonNode second = captureMessage(session, 1);
-        assertEquals("61000", second.get("lastPrice").asText());
-        JsonNode updatedMinute = second.get("klines").get("MINUTE").get(0);
-        assertEquals(0, new BigDecimal("60000").compareTo(
-                updatedMinute.get("open").decimalValue()));
-        assertEquals(0, new BigDecimal("61000").compareTo(
-                updatedMinute.get("close").decimalValue()));
-        assertEquals(0, new BigDecimal("2").compareTo(
-                updatedMinute.get("volume").decimalValue()));
-        assertEquals(2, updatedMinute.get("tradeCount").asLong());
+        verify(session, never()).sendMessage(any(TextMessage.class));
     }
 
     /** 某个连接发送失败会被摘除，其他连接继续收到后续广播。 */
@@ -160,14 +149,15 @@ class MarketWebSocketHandlerTest {
         clearInvocations(failing, healthy);
         doThrow(new IOException("broken pipe"))
                 .when(failing).sendMessage(any(TextMessage.class));
+        String snapshot = "{\"type\":\"market\",\"lastPrice\":\"60000\"}";
 
-        handler.broadcast();
+        handler.broadcast(snapshot);
 
         verify(failing, times(1)).sendMessage(any(TextMessage.class));
         verify(healthy, times(1)).sendMessage(any(TextMessage.class));
 
         // 失效连接已被摘除，第二轮广播不再尝试发给它
-        handler.broadcast();
+        handler.broadcast(snapshot);
         verify(failing, times(1)).sendMessage(any(TextMessage.class));
         verify(healthy, times(2)).sendMessage(any(TextMessage.class));
     }
@@ -175,13 +165,15 @@ class MarketWebSocketHandlerTest {
     /** 连接建立时首帧就发不出去，会话会被摘除且异常向上抛出。 */
     @Test
     void connectionSendFailureShouldRemoveSession() throws Exception {
+        redisStore.put(MarketWebSocketHandler.SNAPSHOT_KEY,
+                "{\"type\":\"market\",\"lastPrice\":\"60000\"}");
         WebSocketSession failing = openSession();
         doThrow(new IOException("broken pipe"))
                 .when(failing).sendMessage(any(TextMessage.class));
 
         assertThrows(IOException.class, () -> handler.afterConnectionEstablished(failing));
 
-        handler.broadcast();
+        handler.broadcast("{\"type\":\"market\",\"lastPrice\":\"61000\"}");
         verify(failing, times(1)).sendMessage(any(TextMessage.class));
     }
 
@@ -193,7 +185,7 @@ class MarketWebSocketHandlerTest {
         clearInvocations(session);
 
         handler.afterConnectionClosed(session, CloseStatus.NORMAL);
-        handler.broadcast();
+        handler.broadcast("{\"type\":\"market\",\"lastPrice\":\"60000\"}");
 
         verify(session, never()).sendMessage(any(TextMessage.class));
     }

@@ -1,12 +1,13 @@
 package com.warpexchange.api;
 
-// 行情服务：构造推送处理器所需的依赖
-import com.warpexchange.quotation.QuotationService;
 // JUnit 测试注解
 import org.junit.jupiter.api.Test;
 // WebSocket 端点注册表与注册结果
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistration;
 import org.springframework.web.socket.config.annotation.WebSocketHandlerRegistry;
+
+// 并发 Map：构造推送处理器的 Redis 替身
+import java.util.concurrent.ConcurrentHashMap;
 
 // Mockito：模拟注册表，验证端点路径和来源限制
 import static org.mockito.Mockito.mock;
@@ -21,8 +22,8 @@ class WebSocketConfigTest {
     /** 端点注册到 /ws/market，且只允许 UI 来源 http://localhost:8080。 */
     @Test
     void registerWebSocketHandlersShouldBindMarketEndpointAndAllowedOrigin() {
-        MarketWebSocketHandler handler =
-                new MarketWebSocketHandler(mock(EngineClient.class), new QuotationService());
+        MarketWebSocketHandler handler = new MarketWebSocketHandler(
+                TestRedis.newTemplate(new ConcurrentHashMap<>()));
         WebSocketHandlerRegistry registry = mock(WebSocketHandlerRegistry.class);
         WebSocketHandlerRegistration registration = mock(WebSocketHandlerRegistration.class);
         when(registry.addHandler(handler, "/ws/market")).thenReturn(registration);

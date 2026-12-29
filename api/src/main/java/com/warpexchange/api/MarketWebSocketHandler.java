@@ -1,12 +1,7 @@
 package com.warpexchange.api;
 
-// JSON 序列化工具：把行情快照对象转成 JSON 字符串
-import com.fasterxml.jackson.databind.ObjectMapper;
-// 引擎查询客户端：快照中读取引擎盘口
-// 行情周期枚举：四种 K 线周期
-import com.warpexchange.quotation.KLineInterval;
-// 行情服务：最新成交价与 K 线查询
-import com.warpexchange.quotation.QuotationService;
+// Redis 字符串模板：读取 quotation 进程写入的行情快照
+import org.springframework.data.redis.core.StringRedisTemplate;
 // Spring 组件注解：注册为容器 Bean
 import org.springframework.stereotype.Component;
 // WebSocket 关闭状态码
@@ -18,65 +13,56 @@ import org.springframework.web.socket.WebSocketSession;
 // WebSocket 文本处理器基类：只需重写连接建立、关闭等回调
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
-// 金额类型
-import java.math.BigDecimal;
-// 列表接口
-import java.util.List;
-// Map 接口：组装快照 JSON 结构
-import java.util.Map;
 // 并发集合接口
 import java.util.Set;
 // 并发 Set 实现：多线程安全增删在线连接
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 行情推送：维护浏览器 WebSocket 长连接，行情变化时广播快照。
+ * 行情推送：维护浏览器长连接，广播 Redis 里的行情快照。
  *
- * <p>推送内容是完整快照而不是增量：最新价、盘口、四种周期 K 线
- * 一次推全。快照的好处是丢一帧没关系，下一帧自动补齐，
- * 客户端不用处理序号和补漏。数据量小的时候这是最稳的做法。
- *
- * <p>连接集合用并发 Set，广播时逐个发送，
- * 发送失败的连接直接摘除，不影响其他连接。
+ * <p>快照由 quotation 进程计算并写 Redis，本类只负责转发：
+ * 新连接读快照推一份，之后订阅 market-updated 频道实时广播。
+ * API 多实例时每个实例都订阅，各推各的连接。
  */
 @Component
 public class MarketWebSocketHandler extends TextWebSocketHandler {
 
-    /** 引擎查询客户端：组装快照时从独立引擎读取买盘和卖盘。 */
-    private final EngineClient engineClient;
-    /** 行情服务：组装快照时读取最新价和四种周期 K 线。 */
-    private final QuotationService quotationService;
-    /** JSON 序列化器：把快照 Map 转成字符串。 */
-    private final ObjectMapper objectMapper = new ObjectMapper();
+    /** Redis 快照键：quotation 进程写入的最新全量行情快照。 */
+    public static final String SNAPSHOT_KEY = "market:snapshot";
+    /** Redis 发布订阅频道：quotation 发布新快照时通知推送系统。 */
+    public static final String CHANNEL = "market-updated";
 
+    /** Redis 模板：读取快照与频道通知。 */
+    private final StringRedisTemplate redisTemplate;
     /** 所有在线连接。 */
     private final Set<WebSocketSession> sessions = ConcurrentHashMap.newKeySet();
 
     /**
      * 创建行情推送处理器。
      *
-     * @param engineClient     引擎查询客户端
-     * @param quotationService 行情服务
+     * @param redisTemplate Redis 字符串模板
      */
-    public MarketWebSocketHandler(EngineClient engineClient,
-                                  QuotationService quotationService) {
-        this.engineClient = engineClient;
-        this.quotationService = quotationService;
+    public MarketWebSocketHandler(StringRedisTemplate redisTemplate) {
+        this.redisTemplate = redisTemplate;
     }
 
     /**
-     * 新连接进来先推一份当前快照，页面不用等下一次变化。
+     * 新连接进来先推当前快照，页面不用等下一次变化。
      *
      * @param session 新建的 WebSocket 会话
-     * @throws Exception 发送快照失败时向上抛出（会话已被摘除）
+     * @throws Exception 读取或发送快照失败时向上抛出（会话已被摘除）
      */
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
         sessions.add(session);
         try {
-            // WebSocketSession 不允许并发发送，同一会话的发送必须串行
-            synchronized (session) {
-                session.sendMessage(new TextMessage(snapshotJson()));
+            String snapshot = redisTemplate.opsForValue().get(SNAPSHOT_KEY);
+            if (snapshot != null) {
+                // WebSocketSession 不允许并发发送，同一会话的发送必须串行
+                synchronized (session) {
+                    session.sendMessage(new TextMessage(snapshot));
+                }
             }
         } catch (Exception e) {
             // 首帧都发不出去说明连接已不可用，及时摘除避免占位
@@ -96,23 +82,21 @@ public class MarketWebSocketHandler extends TextWebSocketHandler {
         sessions.remove(session);
     }
 
-    /** 行情变化后调用：向所有连接广播最新快照。 */
-    public void broadcast() {
-        if (sessions.isEmpty()) {
-            return;
-        }
-        String json;
-        try {
-            json = snapshotJson();
-        } catch (Exception e) {
+    /**
+     * 广播一份快照 JSON 给所有连接，发送失败的连接摘除。
+     *
+     * @param snapshotJson 快照 JSON 字符串，null 时直接返回
+     */
+    public void broadcast(String snapshotJson) {
+        if (snapshotJson == null || sessions.isEmpty()) {
             return;
         }
         for (WebSocketSession session : sessions) {
             try {
                 if (session.isOpen()) {
-                    // 多个请求线程可能同时广播，按会话加锁避免并发写同一连接
+                    // 多个线程可能同时广播，按会话加锁避免并发写同一连接
                     synchronized (session) {
-                        session.sendMessage(new TextMessage(json));
+                        session.sendMessage(new TextMessage(snapshotJson));
                     }
                 }
             } catch (Exception e) {
@@ -122,36 +106,8 @@ public class MarketWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
-    /**
-     * 组装行情快照 JSON：最新价、盘口、四周期 K 线。
-     *
-     * @return 快照 JSON 字符串
-     * @throws Exception JSON 序列化失败时抛出
-     */
-    private String snapshotJson() throws Exception {
-        BigDecimal lastPrice = quotationService.getLastPrice();
-        ApiController.OrderBookView book = engineClient.orderBook();
-        Map<String, Object> snapshot = Map.of(
-                "type", "market",
-                "lastPrice", lastPrice == null ? "" : ApiController.fmt(lastPrice),
-                "buyOrders", book.buyOrders(),
-                "sellOrders", book.sellOrders(),
-                "klines", Map.of(
-                        "SECOND", klineViews(KLineInterval.SECOND),
-                        "MINUTE", klineViews(KLineInterval.MINUTE),
-                        "HOUR", klineViews(KLineInterval.HOUR),
-                        "DAY", klineViews(KLineInterval.DAY)));
-        return objectMapper.writeValueAsString(snapshot);
-    }
-
-    /**
-     * 取指定周期最近 60 根 K 线并转成视图。
-     *
-     * @param interval K 线周期
-     * @return K 线视图列表
-     */
-    private List<ApiController.KLineView> klineViews(KLineInterval interval) {
-        return quotationService.getKLines(interval, 60).stream()
-                .map(ApiController.KLineView::of).toList();
+    /** 无参广播：读 Redis 最新快照再广播，写接口后调用。 */
+    public void broadcast() {
+        broadcast(redisTemplate.opsForValue().get(SNAPSHOT_KEY));
     }
 }

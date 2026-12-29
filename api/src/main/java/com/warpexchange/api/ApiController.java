@@ -7,15 +7,16 @@ import com.warpexchange.common.Direction;
 import com.warpexchange.common.OrderEntity;
 // 定序事件格式
 import com.warpexchange.common.event.SequencedEvent;
-// 行情服务：K 线聚合结果和周期枚举
-import com.warpexchange.quotation.KLine;
-import com.warpexchange.quotation.KLineInterval;
-import com.warpexchange.quotation.QuotationService;
 // 定序器：给写请求发号
 import com.warpexchange.sequencer.Sequencer;
+// JSON 树与解析工具：读取 Redis 里的行情快照
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 // Spring Web 注解与 HTTP 响应类型
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+// Redis 字符串模板：读取 quotation 进程写入的行情快照
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -40,6 +41,7 @@ import java.util.Map;
  * 定序器发号 → 事件落库 → 同步发 Kafka → 返回受理结果。
  * API 进程内不再持有交易引擎，账本状态由独立引擎消费 Kafka 维护，
  * 充值、下单、撤单都是异步受理，页面靠轮询与 WebSocket 快照看到最终结果。
+ * 行情快照由 quotation 进程写 Redis，本类只读快照，不再做行情计算。
  *
  * <p>参数校验是防毒事件的第一道墙：金额、价格、数量小于等于 0 的请求
  * 在这里就被拒，绝不进定序器，否则引擎抛异常会卡死整条事件链。
@@ -59,8 +61,6 @@ public class ApiController {
     private final UserService userService;
     /** 定序器：给每个写请求发全局递增序号。 */
     private final Sequencer sequencer;
-    /** 行情服务：接收成交 Tick 聚合 K 线，查最新价。 */
-    private final QuotationService quotationService;
     /** 行情推送处理器：下单、撤单后广播最新快照给浏览器。 */
     private final MarketWebSocketHandler marketHandler;
     /** 事件存储：定序后、发 Kafka 前把事件落库，作为重启重放的账本源头。 */
@@ -69,31 +69,35 @@ public class ApiController {
     private final EventProducer eventProducer;
     /** 引擎查询客户端：资产、订单、盘口向独立引擎进程读取。 */
     private final EngineClient engineClient;
+    /** Redis 模板：读取 quotation 进程写入的行情快照。 */
+    private final StringRedisTemplate redisTemplate;
+    /** JSON 解析器：把快照 JSON 字符串读成树。 */
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
      * 创建接口控制器。
      *
-     * @param userService      用户服务
-     * @param sequencer        定序器
-     * @param quotationService 行情服务
-     * @param marketHandler    行情推送处理器
-     * @param eventStore       事件存储
-     * @param eventProducer    事件生产者
-     * @param engineClient     引擎查询客户端
+     * @param userService   用户服务
+     * @param sequencer     定序器
+     * @param marketHandler 行情推送处理器
+     * @param eventStore    事件存储
+     * @param eventProducer 事件生产者
+     * @param engineClient  引擎查询客户端
+     * @param redisTemplate Redis 字符串模板
      */
     public ApiController(UserService userService, Sequencer sequencer,
-                         QuotationService quotationService,
                          MarketWebSocketHandler marketHandler,
                          EventStore eventStore,
                          EventProducer eventProducer,
-                         EngineClient engineClient) {
+                         EngineClient engineClient,
+                         StringRedisTemplate redisTemplate) {
         this.userService = userService;
         this.sequencer = sequencer;
-        this.quotationService = quotationService;
         this.marketHandler = marketHandler;
         this.eventStore = eventStore;
         this.eventProducer = eventProducer;
         this.engineClient = engineClient;
+        this.redisTemplate = redisTemplate;
     }
 
     // ---------- 请求与响应 DTO ----------
@@ -277,7 +281,7 @@ public class ApiController {
         eventStore.save(event);
         // 同步发 Kafka，确认后才返回受理，避免下游缺号
         eventProducer.send(event);
-        // 下单可能改变盘口，通知在线页面拉最新引擎快照
+        // 下单后广播 Redis 最新快照给在线页面
         marketHandler.broadcast();
         return Map.of("accepted", true, "sequenceId", event.sequenceId());
     }
@@ -302,7 +306,7 @@ public class ApiController {
         eventStore.save(event);
         // 同步发 Kafka，确认后才返回受理，避免下游缺号
         eventProducer.send(event);
-        // 撤单会改变盘口，通知在线页面拉最新引擎快照
+        // 撤单后广播 Redis 最新快照给在线页面
         marketHandler.broadcast();
         return Map.of("orderId", orderId, "cancelled", active,
                 "sequenceId", event.sequenceId());
@@ -335,52 +339,42 @@ public class ApiController {
     // ---------- 行情（公开） ----------
 
     /**
-     * K 线视图：返回给客户端的一根 K 线。
+     * 查询 K 线：公开接口，从 Redis 行情快照里按周期取 K 线。
      *
-     * @param startTime  桶起始时间戳
-     * @param open       开盘价
-     * @param high       最高价
-     * @param low        最低价
-     * @param close      收盘价
-     * @param volume     成交量
-     * @param tradeCount 成交笔数
-     */
-    public record KLineView(long startTime, BigDecimal open, BigDecimal high,
-                            BigDecimal low, BigDecimal close, BigDecimal volume,
-                            long tradeCount) {
-        /** 由行情服务的 K 线转成视图。 */
-        static KLineView of(KLine kLine) {
-            return new KLineView(kLine.getStartTime(), num(kLine.getOpen()),
-                    num(kLine.getHigh()), num(kLine.getLow()), num(kLine.getClose()),
-                    num(kLine.getVolume()), kLine.getTradeCount());
-        }
-    }
-
-    /**
-     * 查询 K 线：公开接口，按周期取最近 limit 根，按时间从旧到新。
-     *
-     * @param interval K 线周期，默认 MINUTE
-     * @param limit    最多返回根数，默认 100，范围限制在 1~1000
-     * @return K 线视图列表
+     * @param interval K 线周期（SECOND / MINUTE / HOUR / DAY），默认 MINUTE，非法值返回空数组
+     * @param limit    保留参数兼容页面，快照里固定 60 根
+     * @return K 线 JSON 数组
+     * @throws Exception 读取或解析快照失败时抛出
      */
     @GetMapping("/klines")
-    public List<KLineView> kLines(
-            @RequestParam(defaultValue = "MINUTE") KLineInterval interval,
-            @RequestParam(defaultValue = "100") int limit) {
-        return quotationService.getKLines(interval, Math.min(Math.max(limit, 1), 1000))
-                .stream().map(KLineView::of).toList();
+    public JsonNode klines(@RequestParam(defaultValue = "MINUTE") String interval,
+                           @RequestParam(defaultValue = "100") int limit) throws Exception {
+        JsonNode klines = snapshot().path("klines").path(interval);
+        return klines.isMissingNode() ? objectMapper.createArrayNode() : klines;
     }
 
     /**
-     * 查询最新行情：公开接口，返回交易对和最新成交价（没成交过时为空字符串）。
+     * 查询最新行情：公开接口，返回最新成交价（没成交过或没快照时为空字符串）。
      *
-     * @return 交易对与最新成交价
+     * @return 最新成交价
+     * @throws Exception 读取或解析快照失败时抛出
      */
     @GetMapping("/ticker")
-    public Map<String, Object> ticker() {
-        BigDecimal lastPrice = quotationService.getLastPrice();
-        return Map.of("symbol", "BTC/USD",
-                "lastPrice", lastPrice == null ? "" : fmt(lastPrice));
+    public Map<String, Object> ticker() throws Exception {
+        JsonNode lastPrice = snapshot().get("lastPrice");
+        return Map.of("lastPrice", lastPrice == null ? "" : lastPrice.asText());
+    }
+
+    /**
+     * 读 Redis 行情快照，无快照返回空对象。
+     *
+     * @return 快照 JSON 树
+     * @throws Exception JSON 解析失败时抛出
+     */
+    private JsonNode snapshot() throws Exception {
+        String json = redisTemplate.opsForValue().get(MarketWebSocketHandler.SNAPSHOT_KEY);
+        return json == null ? objectMapper.createObjectNode()
+                : objectMapper.readTree(json);
     }
 
     // ---------- 工具与异常 ----------
