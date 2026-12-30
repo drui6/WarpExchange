@@ -75,6 +75,7 @@ public class UserService {
      */
     public UserService(JdbcTemplate jdbcTemplate, StringRedisTemplate redisTemplate) {
         this.jdbcTemplate = jdbcTemplate;
+        // 注入 Redis 模板，用于读写登录态
         this.redisTemplate = redisTemplate;
     }
 
@@ -88,12 +89,17 @@ public class UserService {
      */
     public User register(String email, String password) {
         String normalizedEmail = normalizeEmail(email);
+        // 密码不能为空且长度至少 6 位
         if (password == null || password.length() < 6) {
             throw new IllegalArgumentException("password must be at least 6 characters");
         }
+        // 只保存 BCrypt 哈希，不落明文密码
         String passwordHash = passwordEncoder.encode(password);
+        // 记录注册时间戳，供审计与展示
         long createdAt = System.currentTimeMillis();
+        // 用于回填数据库生成的自增用户 ID
         KeyHolder keyHolder = new GeneratedKeyHolder();
+        // 插入用户记录，并发重复注册由邮箱唯一索引兜底
         try {
             jdbcTemplate.update(connection -> {
                 PreparedStatement ps = connection.prepareStatement(
@@ -108,7 +114,9 @@ public class UserService {
             // 唯一索引拦下重复邮箱，转成业务异常给上层
             throw new IllegalArgumentException("email already registered");
         }
+        // 取出数据库生成的自增用户 ID
         long id = keyHolder.getKey().longValue();
+        // 返回新创建的用户记录
         return new User(id, normalizedEmail, passwordHash, createdAt);
     }
 
@@ -127,14 +135,19 @@ public class UserService {
                 (rs, rowNum) -> new User(rs.getLong("id"), rs.getString("email"),
                         rs.getString("password_hash"), rs.getLong("created_at")),
                 normalizeEmail(email));
+        // 查无此邮箱、密码为空或哈希不匹配，统一报同一错误不泄露账号是否存在
         if (users.isEmpty() || password == null
                 || !passwordEncoder.matches(password, users.get(0).passwordHash())) {
             throw new IllegalArgumentException("invalid email or password");
         }
+        // 邮箱唯一，取唯一匹配的用户
         User user = users.get(0);
+        // 生成随机 token 作为登录凭证
         String token = UUID.randomUUID().toString();
+        // token 映射 userId 写入 Redis，设置 7 天过期
         redisTemplate.opsForValue().set("session:" + token,
                 String.valueOf(user.id()), TOKEN_TTL);
+        // 返回登录结果给上层
         return new LoginResult(token, user.id(), user.email());
     }
 
@@ -143,7 +156,9 @@ public class UserService {
         if (token == null) {
             return null;
         }
+        // 按 token 从 Redis 读取对应的 userId
         String userId = redisTemplate.opsForValue().get("session:" + token);
+        // token 不存在或已过期返回 null
         return userId == null ? null : Long.valueOf(userId);
     }
 
@@ -165,11 +180,15 @@ public class UserService {
         if (email == null) {
             throw new IllegalArgumentException("email is required");
         }
+        // 去首尾空格并统一转小写，保证邮箱唯一性判断一致
         String normalized = email.trim().toLowerCase();
+        // 定位 @ 的位置做简单格式校验
         int at = normalized.indexOf('@');
+        // @ 不能在最前或最后，邮箱中也不能包含空格
         if (at <= 0 || at == normalized.length() - 1 || normalized.contains(" ")) {
             throw new IllegalArgumentException("invalid email format");
         }
+        // 返回规范化后的邮箱
         return normalized;
     }
 }

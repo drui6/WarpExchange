@@ -38,6 +38,7 @@ class EventStoreTest {
     @BeforeEach
     void setUp() {
         jdbcTemplate = TestDatabase.newJdbcTemplate();
+        // 构造被测事件存储
         eventStore = new EventStore(jdbcTemplate);
     }
 
@@ -46,18 +47,27 @@ class EventStoreTest {
     void saveAndLoadAllShouldRoundTripAllEventTypes() {
         SequencedEvent deposit = SequencedEvent.deposit(1, 0, 1000L, 2,
                 AssetType.BTC, new BigDecimal("1.5"));
+        // 构造一笔下单事件
         SequencedEvent create = SequencedEvent.createOrder(2, 1, 2000L, 2,
                 Direction.SELL, new BigDecimal("60000"), new BigDecimal("2"));
+        // 构造一笔撤单事件
         SequencedEvent cancel = SequencedEvent.cancelOrder(3, 2, 3000L, 3, 2);
 
+        // 三笔事件依次落库
         eventStore.save(deposit);
+        // 落库下单事件
         eventStore.save(create);
+        // 落库撤单事件
         eventStore.save(cancel);
 
+        // 读出全部事件
         List<SequencedEvent> events = eventStore.loadAll();
+        // 断言读出三笔
         assertEquals(3, events.size());
 
+        // 校验第一笔充值事件
         SequencedEvent d = events.get(0);
+        // 断言序号为 1
         assertEquals(1, d.sequenceId());
         assertEquals(0, d.previousId());
         assertEquals(1000L, d.createdAt());
@@ -70,7 +80,9 @@ class EventStoreTest {
         assertNull(d.price());
         assertNull(d.quantity());
 
+        // 校验第二笔下单事件
         SequencedEvent c = events.get(1);
+        // 断言类型为下单
         assertEquals("CREATE_ORDER", c.type().name());
         assertEquals(2, c.orderId());
         assertEquals(Direction.SELL, c.direction());
@@ -79,7 +91,9 @@ class EventStoreTest {
         assertNull(c.assetType());
         assertNull(c.amount());
 
+        // 校验第三笔撤单事件
         SequencedEvent x = events.get(2);
+        // 断言类型为撤单
         assertEquals("CANCEL_ORDER", x.type().name());
         assertEquals(3, x.userId());
         assertEquals(2, x.orderId());
@@ -95,11 +109,14 @@ class EventStoreTest {
     void loadAllShouldOrderBySequenceIdAscending() {
         eventStore.save(SequencedEvent.deposit(2, 1, 2000L, 2,
                 AssetType.USD, new BigDecimal("100")));
+        // 先插入 2 号事件
         eventStore.save(SequencedEvent.deposit(1, 0, 1000L, 2,
                 AssetType.USD, new BigDecimal("50")));
 
+        // 读出全部事件
         List<SequencedEvent> events = eventStore.loadAll();
 
+        // 断言按序号升序返回
         assertEquals(2, events.size());
         assertEquals(1, events.get(0).sequenceId());
         assertEquals(2, events.get(1).sequenceId());
@@ -110,8 +127,10 @@ class EventStoreTest {
     void saveDuplicateSequenceIdShouldThrow() {
         SequencedEvent event = SequencedEvent.deposit(1, 0, 1000L, 2,
                 AssetType.USD, new BigDecimal("100"));
+        // 先保存一次
         eventStore.save(event);
 
+        // 同一 sequenceId 再保存应抛主键冲突
         assertThrows(DataIntegrityViolationException.class, () -> eventStore.save(event));
         assertEquals(1, eventStore.loadAll().size());
     }
@@ -121,11 +140,14 @@ class EventStoreTest {
     void maxSequenceIdShouldBeZeroWhenEmptyAndMaxAfterSaves() {
         assertEquals(0L, eventStore.maxSequenceId());
 
+        // 保存 1 号事件
         eventStore.save(SequencedEvent.deposit(1, 0, 1000L, 2,
                 AssetType.USD, new BigDecimal("100")));
+        // 再保存 5 号事件
         eventStore.save(SequencedEvent.deposit(5, 4, 2000L, 2,
                 AssetType.USD, new BigDecimal("200")));
 
+        // 断言最大序号为 5
         assertEquals(5L, eventStore.maxSequenceId());
         assertTrue(eventStore.loadAll().size() == 2);
     }

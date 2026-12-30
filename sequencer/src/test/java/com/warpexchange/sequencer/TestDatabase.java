@@ -25,10 +25,12 @@ final class TestDatabase {
      */
     static JdbcTemplate newJdbcTemplate() {
         String dbName = "warp_seq_test_" + UUID.randomUUID().toString().replace("-", "");
+        // 构造指向独立 H2 内存库的数据源
         DriverManagerDataSource dataSource = new DriverManagerDataSource(
                 "jdbc:h2:mem:" + dbName
                         + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
                 "sa", "");
+        // 包装成 JdbcTemplate 方便建表
         JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
         // 定序事件表：结构与主 schema.sql 一致
         jdbcTemplate.execute("""

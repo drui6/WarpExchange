@@ -25,8 +25,10 @@ class TradeConsumerTest {
     void onTradeShouldFeedQuotationAndPublishSnapshot() throws Exception {
         QuotationService quotationService = new QuotationService();
         SnapshotPublisher snapshotPublisher = mock(SnapshotPublisher.class);
+        // 用真实行情服务与替身发布器构造消费者
         TradeConsumer consumer = new TradeConsumer(quotationService, snapshotPublisher);
 
+        // 喂入一条成交事件 JSON
         consumer.onTrade("""
                 {"sequenceId":13,"takerOrderId":13,"makerOrderId":12,
                  "price":"60000","quantity":"1","createdAt":1798437992406}

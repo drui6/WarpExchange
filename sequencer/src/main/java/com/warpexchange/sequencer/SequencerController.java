@@ -46,7 +46,9 @@ public class SequencerController {
     public SequencerController(Sequencer sequencer, EventStore eventStore,
                                EventProducer eventProducer) {
         this.sequencer = sequencer;
+        // 注入事件存储
         this.eventStore = eventStore;
+        // 注入事件生产者
         this.eventProducer = eventProducer;
     }
 
@@ -124,7 +126,9 @@ public class SequencerController {
      */
     private Map<String, Object> publish(SequencedEvent event) {
         eventStore.save(event);
+        // 同步发往 Kafka，失败直接抛异常
         eventProducer.send(event);
+        // 充值只回序号，下单/撤单额外带订单号
         return event.type() == EventType.DEPOSIT
                 ? Map.of("accepted", true, "sequenceId", event.sequenceId())
                 : Map.of("accepted", true, "sequenceId", event.sequenceId(),

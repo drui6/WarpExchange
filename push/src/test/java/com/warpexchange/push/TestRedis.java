@@ -36,15 +36,21 @@ final class TestRedis {
         @SuppressWarnings("unchecked")
         StringRedisTemplate template = mock(StringRedisTemplate.class);
         @SuppressWarnings("unchecked")
+        // 值操作替身，背后读写共享 Map
         ValueOperations<String, String> ops = mock(ValueOperations.class);
+        // opsForValue 返回值操作替身
         when(template.opsForValue()).thenReturn(ops);
+        // set 写入 Map，忽略过期时间
         doAnswer(inv -> {
             store.put(inv.getArgument(0), inv.getArgument(1));
             return null;
         }).when(ops).set(anyString(), anyString(), any(Duration.class));
+        // get 从 Map 读取
         when(ops.get(anyString())).thenAnswer(inv -> store.get(inv.getArgument(0)));
+        // delete 从 Map 移除并返回是否删到
         when(template.delete(anyString()))
                 .thenAnswer(inv -> store.remove(inv.getArgument(0)) != null);
+        // 返回配置好的模板替身
         return template;
     }
 }

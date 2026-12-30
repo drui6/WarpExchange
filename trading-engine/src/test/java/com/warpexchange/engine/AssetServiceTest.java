@@ -62,6 +62,7 @@ class AssetServiceTest {
     @Test
     void freezeMoreThanBalanceFails() {
         AssetService service = new AssetService();
+        // 给用户 2 充值 100 美元
         service.deposit(2, AssetType.USD, new BigDecimal("100"));
 
         // 余额只有 100，想冻结 200：返回 false，且什么都不改
@@ -75,7 +76,9 @@ class AssetServiceTest {
     @Test
     void unfreezeReturnsMoney() {
         AssetService service = new AssetService();
+        // 给用户 2 充值 61000 美元
         service.deposit(2, AssetType.USD, new BigDecimal("61000"));
+        // 下单冻结全部 61000 美元
         service.freeze(2, AssetType.USD, new BigDecimal("61000"));
 
         // 撤单解冻：冻结的钱回到可用
@@ -91,8 +94,11 @@ class AssetServiceTest {
         AssetService service = new AssetService();
         // 买家充钱并冻结，卖家充币并冻结
         service.deposit(2, AssetType.USD, new BigDecimal("61000"));
+        // 买家冻结 61000 美元
         service.freeze(2, AssetType.USD, new BigDecimal("61000"));
+        // 卖家充值 1 个 BTC
         service.deposit(3, AssetType.BTC, new BigDecimal("1"));
+        // 卖家冻结 1 个 BTC
         service.freeze(3, AssetType.BTC, new BigDecimal("1"));
 
         // 成交价 60000：买家冻结的 60000 转给卖家可用，差额 1000 解冻退回买家
@@ -117,7 +123,9 @@ class AssetServiceTest {
     void getAssetShouldAutoCreateAndCacheInstancePerUserAndType() {
         AssetService service = new AssetService();
 
+        // 首次查询自动开户，返回零余额账户
         AssetEntity usd = service.getAsset(2, AssetType.USD);
+        // 账户归属用户与资产类型与查询条件一致
         assertEquals(2L, usd.getUserId());
         assertEquals(AssetType.USD, usd.getType());
         assertAmount("0", usd.getAvailable());
@@ -125,7 +133,9 @@ class AssetServiceTest {
         assertSame(usd, service.getAsset(2, AssetType.USD));
         assertNotSame(usd, service.getAsset(2, AssetType.BTC));
 
+        // 按用户取全部资产，自动开户 USD 与 BTC 两份
         Map<AssetType, AssetEntity> all = service.getAssets(3);
+        // 资产种类数量为 2
         assertEquals(2, all.size());
         assertSame(service.getAsset(3, AssetType.USD), all.get(AssetType.USD));
         assertSame(service.getAsset(3, AssetType.BTC), all.get(AssetType.BTC));
@@ -136,7 +146,9 @@ class AssetServiceTest {
     @Test
     void unfreezeMoreThanFrozenShouldFailWithoutChangingState() {
         AssetService service = new AssetService();
+        // 给用户 2 充值 1000 美元
         service.deposit(2, AssetType.USD, new BigDecimal("1000"));
+        // 冻结 400 美元
         assertTrue(service.freeze(2, AssetType.USD, new BigDecimal("400")));
 
         assertFalse(service.unfreeze(2, AssetType.USD, new BigDecimal("400.01")));
@@ -149,8 +161,10 @@ class AssetServiceTest {
     @Test
     void directTransferBetweenUsersShouldRespectAvailableBalance() {
         AssetService service = new AssetService();
+        // 给用户 2 充值 500 美元
         service.deposit(2, AssetType.USD, new BigDecimal("500"));
 
+        // 从用户 2 转 200 美元给用户 3 应成功
         assertTrue(service.tryTransfer(TransferType.AVAILABLE_TO_AVAILABLE,
                 AssetType.USD, 2L, 3L, new BigDecimal("200")));
         assertAmount("300", service.getAsset(2, AssetType.USD).getAvailable());
@@ -178,12 +192,16 @@ class AssetServiceTest {
     @Test
     void tryTransferShouldRejectNonPositiveAndNullAmount() {
         AssetService service = new AssetService();
+        // 给用户 2 充值 100 美元
         service.deposit(2, AssetType.USD, new BigDecimal("100"));
 
+        // 零金额充值抛 IllegalArgumentException
         assertThrows(IllegalArgumentException.class,
                 () -> service.deposit(2, AssetType.USD, BigDecimal.ZERO));
+        // 负数金额冻结抛 IllegalArgumentException
         assertThrows(IllegalArgumentException.class,
                 () -> service.freeze(2, AssetType.USD, new BigDecimal("-10")));
+        // null 金额解冻抛 NullPointerException
         assertThrows(NullPointerException.class,
                 () -> service.unfreeze(2, AssetType.USD, null));
 

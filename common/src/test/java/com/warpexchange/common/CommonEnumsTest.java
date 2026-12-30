@@ -15,7 +15,9 @@ class CommonEnumsTest {
     /** 买卖方向只允许 BUY 和 SELL，顺序固定。 */
     @Test
     void directionShouldOnlyContainBuyAndSellInOrder() {
+        // 枚举值固定为 BUY、SELL 两个且顺序不变
         Direction[] values = Direction.values();
+        // 断言取值顺序与非法值被拒绝
         assertEquals(2, values.length);
         assertEquals(Direction.BUY, values[0]);
         assertEquals(Direction.SELL, values[1]);
@@ -27,7 +29,9 @@ class CommonEnumsTest {
     /** 订单状态包含生命周期四个状态，顺序固定。 */
     @Test
     void orderStatusShouldContainAllLifecycleStatesInOrder() {
+        // 枚举值固定为四个生命周期状态
         OrderStatus[] values = OrderStatus.values();
+        // 断言状态顺序与非法值被拒绝
         assertEquals(4, values.length);
         assertEquals(OrderStatus.OPEN, values[0]);
         assertEquals(OrderStatus.PARTIALLY_FILLED, values[1]);
@@ -40,7 +44,9 @@ class CommonEnumsTest {
     /** 资产类型只有 USD 和 BTC 两种。 */
     @Test
     void assetTypeShouldOnlyContainUsdAndBtc() {
+        // 枚举值固定为 USD、BTC 两个
         AssetType[] values = AssetType.values();
+        // 断言取值顺序与非法值被拒绝
         assertEquals(2, values.length);
         assertEquals(AssetType.USD, values[0]);
         assertEquals(AssetType.BTC, values[1]);

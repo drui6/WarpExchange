@@ -34,7 +34,9 @@ class EngineClientTest {
     @BeforeEach
     void setUp() {
         RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8082");
+        // 把模拟服务器绑定到 RestClient 构建器
         server = MockRestServiceServer.bindTo(builder).build();
+        // 用同一构建器创建被测客户端
         engineClient = new EngineClient(builder.build());
     }
 

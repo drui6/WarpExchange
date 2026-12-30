@@ -63,7 +63,9 @@ public class SnapshotPublisher {
     SnapshotPublisher(QuotationService quotationService,
                       StringRedisTemplate redisTemplate, RestClient engineClient) {
         this.quotationService = quotationService;
+        // 注入 Redis 模板
         this.redisTemplate = redisTemplate;
+        // 注入引擎查询客户端
         this.engineClient = engineClient;
     }
 
@@ -72,7 +74,9 @@ public class SnapshotPublisher {
         try {
             JsonNode orderBook = engineClient.get()
                     .uri("/internal/orderbook").retrieve().body(JsonNode.class);
+            // 取最新成交价
             BigDecimal lastPrice = quotationService.getLastPrice();
+            // 组装快照：最新价、盘口、四周期 K 线、最近成交
             Map<String, Object> snapshot = Map.of(
                     "type", "market",
                     "lastPrice", lastPrice == null ? "" : fmt(lastPrice),
@@ -89,8 +93,11 @@ public class SnapshotPublisher {
                                     "quantity", fmt(t.quantity()),
                                     "createdAt", t.createdAt()))
                             .toList());
+            // 序列化成 JSON 字符串
             String json = objectMapper.writeValueAsString(snapshot);
+            // 写入 Redis 快照键供读取
             redisTemplate.opsForValue().set(SNAPSHOT_KEY, json);
+            // 发布频道消息通知推送进程广播
             redisTemplate.convertAndSend(CHANNEL, json);
         } catch (Exception e) {
             System.out.println("快照发布失败：" + e.getMessage());

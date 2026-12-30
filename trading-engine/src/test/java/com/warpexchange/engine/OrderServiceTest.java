@@ -45,13 +45,16 @@ class OrderServiceTest {
     @Test
     void createBuyOrderShouldFreezeUsdAndRegisterInBothIndexes() {
         AssetService assetService = new AssetService();
+        // 买家充 10000 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("10000"));
+        // 基于该资产系统构造订单系统
         OrderService orderService = new OrderService(assetService);
 
         // 买单：60000 USD/BTC 买 0.1 BTC，冻结 6000 USD
         OrderEntity order = orderService.createOrder(1L, 1001L, BUYER, Direction.BUY,
                 new BigDecimal("60000"), new BigDecimal("0.1"), 1720000000000L);
 
+        // 下单成功并返回订单对象
         assertNotNull(order);
         assertEquals(1001L, order.getOrderId());
         assertEquals(1L, order.getSequenceId());
@@ -64,7 +67,9 @@ class OrderServiceTest {
 
         // 两个索引都能查到同一份订单对象
         assertSame(order, orderService.getOrder(1001L));
+        // 按用户查活动订单，能查到刚下的单
         List<OrderEntity> userList = orderService.getOrders(BUYER);
+        // 活动订单只有一笔
         assertEquals(1, userList.size());
         assertSame(order, userList.get(0));
 
@@ -78,12 +83,16 @@ class OrderServiceTest {
     @Test
     void createSellOrderShouldFreezeBtcInsteadOfUsd() {
         AssetService assetService = new AssetService();
+        // 卖家充 1 个 BTC
         assetService.deposit(SELLER, AssetType.BTC, new BigDecimal("1"));
+        // 构造订单系统
         OrderService orderService = new OrderService(assetService);
 
+        // 卖家挂 0.4 BTC @ 65000 的卖单
         OrderEntity sell = orderService.createOrder(2L, 2001L, SELLER, Direction.SELL,
                 new BigDecimal("65000"), new BigDecimal("0.4"), 1720000000000L);
 
+        // 卖单创建成功，冻结 0.4 BTC
         assertNotNull(sell);
         assertAmount("0.6", assetService.getAsset(SELLER, AssetType.BTC).getAvailable());
         assertAmount("0.4", assetService.getAsset(SELLER, AssetType.BTC).getFrozen());
@@ -97,18 +106,23 @@ class OrderServiceTest {
     @Test
     void createOrderShouldReturnNullAndRegisterNothingWhenFreezeFails() {
         AssetService assetService = new AssetService();
+        // 买家只充 100 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("100"));
+        // 卖家充 1 个 BTC
         assetService.deposit(SELLER, AssetType.BTC, new BigDecimal("1"));
+        // 构造订单系统
         OrderService orderService = new OrderService(assetService);
 
         // 买家只有 100 USD，买 0.1 BTC（需 6000 USD）冻结失败
         OrderEntity buyFail = orderService.createOrder(1L, 1001L, BUYER, Direction.BUY,
                 new BigDecimal("60000"), new BigDecimal("0.1"), 0L);
+        // 买单冻结失败，返回 null
         assertNull(buyFail);
 
         // 卖家只有 1 BTC，卖 2 BTC 冻结失败
         OrderEntity sellFail = orderService.createOrder(2L, 2001L, SELLER, Direction.SELL,
                 new BigDecimal("60000"), new BigDecimal("2"), 0L);
+        // 卖单冻结失败，返回 null
         assertNull(sellFail);
 
         assertNull(orderService.getOrder(1001L));
@@ -128,15 +142,21 @@ class OrderServiceTest {
     @Test
     void getOrdersShouldOnlyReturnOrdersOfRequestedUserAndBeImmutable() {
         AssetService assetService = new AssetService();
+        // 买家充 500000 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("500000"));
+        // 构造订单系统
         OrderService orderService = new OrderService(assetService);
 
+        // 买家挂第一笔买单：1 BTC @ 50000
         OrderEntity o1 = orderService.createOrder(1L, 1001L, BUYER, Direction.BUY,
                 new BigDecimal("50000"), new BigDecimal("1"), 1L);
+        // 买家挂第二笔买单：1 BTC @ 40000
         OrderEntity o2 = orderService.createOrder(2L, 1002L, BUYER, Direction.BUY,
                 new BigDecimal("40000"), new BigDecimal("1"), 2L);
 
+        // 按用户查活动订单，两笔都在
         List<OrderEntity> orders = orderService.getOrders(BUYER);
+        // 订单数量为 2
         assertEquals(2, orders.size());
         assertTrue(orders.contains(o1) && orders.contains(o2));
         assertTrue(orders.stream().allMatch(o -> o.getUserId() == BUYER));
@@ -150,25 +170,36 @@ class OrderServiceTest {
     @Test
     void getAllOrdersShouldKeepCancelledOrdersInReverseCreatedOrder() {
         AssetService assetService = new AssetService();
+        // 买家充 500000 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("500000"));
+        // 卖家充 1 个 BTC
         assetService.deposit(SELLER, AssetType.BTC, new BigDecimal("1"));
+        // 构造订单系统
         OrderService orderService = new OrderService(assetService);
 
+        // 买家第一笔：创建时间 100
         OrderEntity first = orderService.createOrder(1L, 1001L, BUYER, Direction.BUY,
                 new BigDecimal("50000"), new BigDecimal("1"), 100L);
+        // 买家第二笔：创建时间 300，排最前
         OrderEntity second = orderService.createOrder(2L, 1002L, BUYER, Direction.BUY,
                 new BigDecimal("40000"), new BigDecimal("1"), 300L);
+        // 买家第三笔：创建时间 200，排中间
         OrderEntity third = orderService.createOrder(3L, 1003L, BUYER, Direction.BUY,
                 new BigDecimal("30000"), new BigDecimal("1"), 200L);
+        // 卖家另挂一笔卖单，用于验证用户隔离
         OrderEntity sellerOrder = orderService.createOrder(4L, 2001L, SELLER, Direction.SELL,
                 new BigDecimal("60000"), new BigDecimal("1"), 250L);
 
         // 撤销第一笔：活动名单移除，但档案里必须还在
         first.cancel();
+        // 把已撤销的订单移出活动名单
         orderService.removeOrder(first);
 
+        // 活动名单只剩两笔
         assertEquals(2, orderService.getOrders(BUYER).size());
+        // 档案保留三笔，按创建时间倒序
         List<OrderEntity> history = orderService.getAllOrders(BUYER);
+        // 档案共三笔
         assertEquals(3, history.size());
         assertSame(second, history.get(0));
         assertSame(third, history.get(1));
@@ -184,25 +215,35 @@ class OrderServiceTest {
     @Test
     void removeOrderShouldCleanBothIndexesAndRejectDoubleRemoval() {
         AssetService assetService = new AssetService();
+        // 买家充 500000 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("500000"));
+        // 构造订单系统
         OrderService orderService = new OrderService(assetService);
 
+        // 买家挂两笔买单
         OrderEntity o1 = orderService.createOrder(1L, 1001L, BUYER, Direction.BUY,
                 new BigDecimal("50000"), new BigDecimal("1"), 1L);
+        // 第二笔买单：1 BTC @ 40000
         OrderEntity o2 = orderService.createOrder(2L, 1002L, BUYER, Direction.BUY,
                 new BigDecimal("40000"), new BigDecimal("1"), 2L);
 
+        // 移除第一笔，两个索引同步清理
         orderService.removeOrder(o1);
+        // 按订单 ID 查不到已移除的订单
         assertNull(orderService.getOrder(1001L));
         assertSame(o2, orderService.getOrder(1002L));
+        // 按用户查只剩第二笔
         List<OrderEntity> remaining = orderService.getOrders(BUYER);
+        // 剩余一笔
         assertEquals(1, remaining.size());
         assertSame(o2, remaining.get(0));
 
         // 重复移除同一份订单属于状态异常，应抛 IllegalStateException
         assertThrows(IllegalStateException.class, () -> orderService.removeOrder(o1));
 
+        // 移除第二笔，活动名单清空
         orderService.removeOrder(o2);
+        // 按订单 ID 查不到已移除的订单
         assertNull(orderService.getOrder(1002L));
         assertTrue(orderService.getOrders(BUYER).isEmpty());
         assertTrue(assetService.checkTotalZero());
@@ -212,21 +253,28 @@ class OrderServiceTest {
     @Test
     void fullCancelFlowShouldUnfreezeAssetAndRemoveFromActiveOrders() {
         AssetService assetService = new AssetService();
+        // 买家充 61000 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("61000"));
+        // 构造订单系统
         OrderService orderService = new OrderService(assetService);
 
+        // 买家挂 1 BTC @ 61000，冻结 61000 美元
         OrderEntity order = orderService.createOrder(1L, 1001L, BUYER, Direction.BUY,
                 new BigDecimal("61000"), new BigDecimal("1"), 1L);
+        // 下单成功
         assertNotNull(order);
         assertAmount("61000", assetService.getAsset(BUYER, AssetType.USD).getFrozen());
 
         // 撤单三件套：改订单状态 + 解冻剩余冻结资金 + 从活动订单双索引移除
         // 注意：买单未成交量是 BTC 个数，解冻 USD 金额必须乘回价格（price × unfilledQuantity）
         order.cancel();
+        // 按价格 × 未成交量解冻 61000 美元
         assertTrue(assetService.unfreeze(BUYER, AssetType.USD,
                 order.getPrice().multiply(order.getUnfilledQuantity())));
+        // 从活动订单双索引移除
         orderService.removeOrder(order);
 
+        // 订单状态为 CANCELLED，资金全额退回
         assertEquals(OrderStatus.CANCELLED, order.getStatus());
         assertNull(orderService.getOrder(1001L));
         assertTrue(orderService.getOrders(BUYER).isEmpty());
@@ -239,31 +287,41 @@ class OrderServiceTest {
     @Test
     void partialFillThenCancelShouldSettleAndReleaseOnlyRemainingFrozen() {
         AssetService assetService = new AssetService();
+        // 买家充 61000 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("61000"));
+        // 卖家充 1 个 BTC
         assetService.deposit(SELLER, AssetType.BTC, new BigDecimal("1"));
+        // 构造订单系统
         OrderService orderService = new OrderService(assetService);
 
         // 买家挂 61000 买 1 BTC（冻 61000 USD），卖家挂 1 BTC（冻 1 BTC）
         OrderEntity buyOrder = orderService.createOrder(1L, 1001L, BUYER, Direction.BUY,
                 new BigDecimal("61000"), new BigDecimal("1"), 1L);
+        // 卖家挂 1 BTC @ 61000 的卖单
         OrderEntity sellOrder = orderService.createOrder(2L, 2001L, SELLER, Direction.SELL,
                 new BigDecimal("61000"), new BigDecimal("1"), 2L);
+        // 买卖两笔订单都创建成功
         assertNotNull(buyOrder);
         assertNotNull(sellOrder);
 
         // 先成交 0.4 BTC：买家冻结栏出 24400 USD 给卖家可用，卖家冻结栏出 0.4 BTC 给买家可用
         buyOrder.fill(new BigDecimal("0.4"));
+        // 卖单同步记 0.4 BTC 成交，剩 0.6 挂簿
         sellOrder.fill(new BigDecimal("0.4"));
+        // 买家冻结 USD 划给卖家可用
         assertTrue(assetService.payFrozenToAvailable(BUYER, SELLER, AssetType.USD, new BigDecimal("24400")));
         assertTrue(assetService.payFrozenToAvailable(SELLER, BUYER, AssetType.BTC, new BigDecimal("0.4")));
         assertTrue(orderService.getOrders(BUYER).size() == 1);
 
         // 剩余 0.6 BTC 撤单：订单状态改取消，剩余冻结资金 61000 × 0.6 = 36600 USD 解冻，移出双索引
         buyOrder.cancel();
+        // 解冻剩余 36600 美元
         assertTrue(assetService.unfreeze(BUYER, AssetType.USD,
                 buyOrder.getPrice().multiply(buyOrder.getUnfilledQuantity())));
+        // 撤单后移出活动订单双索引
         orderService.removeOrder(buyOrder);
 
+        // 买单已取消、卖单仍部分成交挂簿
         assertEquals(OrderStatus.CANCELLED, buyOrder.getStatus());
         assertEquals(OrderStatus.PARTIALLY_FILLED, sellOrder.getStatus());
         assertNull(orderService.getOrder(1001L));

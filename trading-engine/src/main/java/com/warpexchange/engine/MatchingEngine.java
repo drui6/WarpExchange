@@ -71,6 +71,7 @@ public class MatchingEngine {
         TreeMap<OrderKey, OrderEntity> opponentBook =
                 taker.getDirection() == Direction.BUY ? sellBook : buyBook;
 
+        // 只要 taker 还有量且对手盘不空，就继续吃
         while (taker.getUnfilledQuantity().signum() > 0 && !opponentBook.isEmpty()) {
             // 对手盘队头：卖盘最低价，或买盘最高价
             Map.Entry<OrderKey, OrderEntity> first = opponentBook.firstEntry();
@@ -82,15 +83,20 @@ public class MatchingEngine {
             boolean priceCrossed = taker.getDirection() == Direction.BUY
                     ? taker.getPrice().compareTo(maker.getPrice()) >= 0
                     : taker.getPrice().compareTo(maker.getPrice()) <= 0;
+            // 价格不交叉说明后面更不可能成交，停止吃单
             if (!priceCrossed) {
                 break;
             }
 
             // 成交量取两者未成交量的较小值，成交价用 maker 的价格
             BigDecimal quantity = taker.getUnfilledQuantity().min(maker.getUnfilledQuantity());
+            // 成交价用 maker 的挂单价，taker 不吃亏
             BigDecimal price = maker.getPrice();
+            // 扣减 taker 未成交量
             taker.fill(quantity);
+            // 扣减 maker 未成交量
             maker.fill(quantity);
+            // 记录这笔成交结果，交给清算划账
             results.add(new MatchResult(taker, maker, price, quantity));
 
             // maker 吃完了就移出订单簿，继续吃下一个
@@ -103,8 +109,10 @@ public class MatchingEngine {
         if (taker.getUnfilledQuantity().signum() > 0) {
             TreeMap<OrderKey, OrderEntity> ownBook =
                     taker.getDirection() == Direction.BUY ? buyBook : sellBook;
+            // 剩余部分挂进自己的盘，等待对手来吃
             ownBook.put(new OrderKey(taker.getPrice(), taker.getSequenceId()), taker);
         }
+        // 返回本次全部成交结果
         return results;
     }
 
@@ -116,6 +124,7 @@ public class MatchingEngine {
     public boolean removeFromBook(OrderEntity order) {
         TreeMap<OrderKey, OrderEntity> book =
                 order.getDirection() == Direction.BUY ? buyBook : sellBook;
+        // 按价格与定序号从对应订单簿摘除
         return book.remove(new OrderKey(order.getPrice(), order.getSequenceId())) != null;
     }
 

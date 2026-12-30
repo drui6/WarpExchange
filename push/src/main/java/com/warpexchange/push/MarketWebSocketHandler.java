@@ -56,8 +56,10 @@ public class MarketWebSocketHandler extends TextWebSocketHandler {
     @Override
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
         sessions.add(session);
+        // 读取 Redis 最新快照，连上先推一帧
         try {
             String snapshot = redisTemplate.opsForValue().get(SNAPSHOT_KEY);
+            // 有快照才发送，避免推空帧
             if (snapshot != null) {
                 // WebSocketSession 不允许并发发送，同一会话的发送必须串行
                 synchronized (session) {
@@ -67,6 +69,7 @@ public class MarketWebSocketHandler extends TextWebSocketHandler {
         } catch (Exception e) {
             // 首帧都发不出去说明连接已不可用，及时摘除避免占位
             sessions.remove(session);
+            // 继续向上抛出，让容器清理这个异常会话
             throw e;
         }
     }
@@ -91,6 +94,7 @@ public class MarketWebSocketHandler extends TextWebSocketHandler {
         if (snapshotJson == null || sessions.isEmpty()) {
             return;
         }
+        // 逐个会话发送，单个失败不影响其他连接
         for (WebSocketSession session : sessions) {
             try {
                 if (session.isOpen()) {

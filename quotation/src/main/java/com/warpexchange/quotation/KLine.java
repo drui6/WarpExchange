@@ -37,11 +37,17 @@ public class KLine {
      */
     public KLine(long startTime, BigDecimal price, BigDecimal quantity) {
         this.startTime = startTime;
+        // 开盘价取第一笔成交价
         this.open = price;
+        // 最高价初始为第一笔成交价
         this.high = price;
+        // 最低价初始为第一笔成交价
         this.low = price;
+        // 收盘价初始为第一笔成交价
         this.close = price;
+        // 成交量初始为第一笔成交数量
         this.volume = quantity;
+        // 成交笔数初始为 1
         this.tradeCount = 1;
     }
 
@@ -52,14 +58,19 @@ public class KLine {
      * @param quantity 本次成交数量
      */
     public void update(BigDecimal price, BigDecimal quantity) {
+        // 创新高则刷新最高价
         if (price.compareTo(high) > 0) {
             high = price;
         }
+        // 创新低则刷新最低价
         if (price.compareTo(low) < 0) {
             low = price;
         }
+        // 收盘价始终取最新一笔成交价
         close = price;
+        // 累加成交量
         volume = volume.add(quantity);
+        // 成交笔数加一
         tradeCount++;
     }
 

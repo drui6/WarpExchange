@@ -68,19 +68,25 @@ public class OrderEntity {
     public OrderEntity(long orderId, long sequenceId, long userId, Direction direction,
                        BigDecimal price, BigDecimal quantity, long createdAt) {
         this.orderId = orderId;
+        // 记录定序号，撮合时同价订单按它排队
         this.sequenceId = sequenceId;
+        // 记录下单用户 ID
         this.userId = userId;
         // requireNonNull：传 null 立刻抛异常，快速失败，不让错误数据进系统
         this.direction = Objects.requireNonNull(direction);
+        // 价格不能为 null，传空立即失败
         this.price = Objects.requireNonNull(price);
+        // 数量不能为 null，传空立即失败
         this.quantity = Objects.requireNonNull(quantity);
         // signum() 返回 -1/0/1，表示负数/零/正数；价格和数量必须为正
         if (price.signum() <= 0 || quantity.signum() <= 0) {
             throw new IllegalArgumentException("price and quantity must be positive");
         }
+        // 记录创建时间，重放时保证一致
         this.createdAt = createdAt;
         // 新订单还没成交，未成交量就是总数量
         this.unfilledQuantity = quantity;
+        // 新订单初始状态为挂单等待
         this.status = OrderStatus.OPEN;
     }
 
@@ -98,7 +104,9 @@ public class OrderEntity {
                 || filledQuantity.compareTo(unfilledQuantity) > 0) {
             throw new IllegalArgumentException("invalid filled quantity");
         }
+        // 扣减未成交量
         unfilledQuantity = unfilledQuantity.subtract(filledQuantity);
+        // 未成交量归零为全部成交，否则为部分成交
         status = unfilledQuantity.signum() == 0
                 ? OrderStatus.FULLY_FILLED
                 : OrderStatus.PARTIALLY_FILLED;
@@ -112,6 +120,7 @@ public class OrderEntity {
         if (status == OrderStatus.FULLY_FILLED) {
             throw new IllegalStateException("fully filled order cannot be cancelled");
         }
+        // 标记订单为已撤销
         status = OrderStatus.CANCELLED;
     }
 

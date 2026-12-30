@@ -37,8 +37,10 @@ class PushApplicationTest {
     @Test
     void contextShouldExposePushBeansAsSingletons() {
         MarketWebSocketHandler marketHandler = context.getBean(MarketWebSocketHandler.class);
+        // 从容器取出 WebSocket 配置
         WebSocketConfig webSocketConfig = context.getBean(WebSocketConfig.class);
 
+        // 两个 Bean 都非空
         assertNotNull(marketHandler);
         assertNotNull(webSocketConfig);
         assertSame(marketHandler, context.getBean(MarketWebSocketHandler.class));
@@ -51,6 +53,7 @@ class PushApplicationTest {
     @Test
     void applicationYmlShouldConfigureNameAndPort() {
         assertEquals("warp-push", applicationName);
+        // 端口固定为 8084
         assertEquals(8084, serverPort);
     }
 }

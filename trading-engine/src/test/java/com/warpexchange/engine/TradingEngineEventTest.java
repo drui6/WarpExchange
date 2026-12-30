@@ -41,6 +41,7 @@ class TradingEngineEventTest {
     private static void assertAvailable(TradingEngine engine, long userId,
                                         AssetType type, String expected) {
         BigDecimal actual = engine.getAssets(userId).get(type).getAvailable();
+        // 用 compareTo 比较，避免精度差异
         assertEquals(0, bd(expected).compareTo(actual),
                 "user " + userId + " " + type + " expected " + expected + " but was " + actual);
     }
@@ -49,9 +50,11 @@ class TradingEngineEventTest {
     @Test
     void duplicateEventIgnored() {
         TradingEngine engine = new TradingEngine();
+        // 准备 1 号充值事件：给用户 2 充 10000 美元
         SequencedEvent deposit = SequencedEvent.deposit(
                 1, 0, 1000, 2, AssetType.USD, bd("10000"));
 
+        // 首次处理返回 PROCESSED
         assertEquals(TradingEngine.ProcessStatus.PROCESSED,
                 engine.processEvent(deposit).status());
         // 同一事件重复投递：丢弃，不重复给钱
@@ -66,13 +69,17 @@ class TradingEngineEventTest {
     @Test
     void gapPausesUntilFilled() {
         TradingEngine engine = new TradingEngine();
+        // 准备三个连续充值事件：1 号 10000、2 号 5000、3 号 1000
         SequencedEvent first = SequencedEvent.deposit(
                 1, 0, 1000, 2, AssetType.USD, bd("10000"));
+        // 2 号充值 5000 美元
         SequencedEvent second = SequencedEvent.deposit(
                 2, 1, 2000, 2, AssetType.USD, bd("5000"));
+        // 3 号充值 1000 美元
         SequencedEvent third = SequencedEvent.deposit(
                 3, 2, 3000, 2, AssetType.USD, bd("1000"));
 
+        // 先处理 1 号事件
         engine.processEvent(first);
         // 第二个事件丢了，第三个先到：GAP，不处理，序号不推进
         assertEquals(TradingEngine.ProcessStatus.GAP,
@@ -96,11 +103,14 @@ class TradingEngineEventTest {
         TradingEngine engine = new TradingEngine();
         // 事件 1、2：两个卖家各充 1 个 BTC；事件 3：买家充 130000 美元
         engine.processEvent(SequencedEvent.deposit(1, 0, 1000, 3, AssetType.BTC, bd("1")));
+        // 事件 2：卖家 4 充 1 个 BTC
         engine.processEvent(SequencedEvent.deposit(2, 1, 2000, 4, AssetType.BTC, bd("1")));
+        // 事件 3：买家充 130000 美元
         engine.processEvent(SequencedEvent.deposit(3, 2, 3000, 2, AssetType.USD, bd("130000")));
         // 事件 4：卖家 3 挂 60000；事件 5：卖家 4 挂 61000
         engine.processEvent(SequencedEvent.createOrder(
                 4, 3, 4000, 3, Direction.SELL, bd("60000"), bd("1")));
+        // 事件 5：卖家 4 挂 1 BTC @ 61000
         engine.processEvent(SequencedEvent.createOrder(
                 5, 4, 5000, 4, Direction.SELL, bd("61000"), bd("1")));
 
@@ -108,6 +118,7 @@ class TradingEngineEventTest {
         // 回归点：修复前第二笔 settle 会抛 order not found
         var result = engine.processEvent(SequencedEvent.createOrder(
                 6, 5, 6000, 2, Direction.BUY, bd("62000"), bd("2")));
+        // 6 号事件处理成功并产生两笔成交
         assertEquals(TradingEngine.ProcessStatus.PROCESSED, result.status());
         assertEquals(2, result.matches().size());
         // 价格优先：先吃 60000 的，再吃 61000 的

@@ -60,6 +60,7 @@ class CorsConfigTest {
     void actualRequestFromUiOriginShouldCarryCorsHeader() throws Exception {
         when(engineClient.orderBook()).thenReturn(new ApiController.OrderBookView(
                 List.of(), List.of()));
+        // 发起实际 GET 请求，应带放行头
         mockMvc.perform(get("/api/orderbook")
                         .header("Origin", "http://localhost:8080"))
                 .andExpect(status().isOk())

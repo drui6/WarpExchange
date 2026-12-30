@@ -66,14 +66,21 @@ class SequencerControllerTest {
     @BeforeEach
     void setUp() {
         eventStore = new EventStore(TestDatabase.newJdbcTemplate());
+        // 定序器从 0 开始
         sequencer = new Sequencer();
         @SuppressWarnings("unchecked")
+        // Kafka 模板用替身
         KafkaTemplate<String, String> template = mock(KafkaTemplate.class);
+        // 保存替身引用供断言
         kafkaTemplate = template;
+        // 发送返回已完成的 future，模拟 broker 确认
         when(kafkaTemplate.send(anyString(), anyString(), anyString()))
                 .thenReturn(CompletableFuture.completedFuture(null));
+        // 用替身模板构造事件生产者
         eventProducer = new EventProducer(kafkaTemplate);
+        // 构造被测控制器
         controller = new SequencerController(sequencer, eventStore, eventProducer);
+        // 构建只挂控制器的独立 MockMvc
         mockMvc = MockMvcBuilders.standaloneSetup(controller).build();
     }
 
@@ -90,6 +97,7 @@ class SequencerControllerTest {
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk())
                 .andReturn();
+        // 解析响应体成 JSON 树
         return MAPPER.readTree(result.getResponse().getContentAsString());
     }
 
@@ -99,13 +107,17 @@ class SequencerControllerTest {
         JsonNode response = postJson("/internal/sequence/deposit",
                 "{\"userId\":2,\"assetType\":\"USD\",\"amount\":1000}");
 
+        // 断言 accepted 为 true
         assertTrue(response.get("accepted").asBoolean());
         assertEquals(1, response.get("sequenceId").asLong());
         assertFalse(response.has("orderId"));
+        // 读出落库事件
         List<SequencedEvent> events = eventStore.loadAll();
+        // 断言事件已落库一笔
         assertEquals(1, events.size());
         assertEquals(EventType.DEPOSIT, events.get(0).type());
         assertEquals(0, new BigDecimal("1000").compareTo(events.get(0).amount()));
+        // 断言按 sequenceId 投递到 Kafka
         verify(kafkaTemplate).send(eq(EventProducer.TOPIC), eq("1"), anyString());
     }
 
@@ -115,15 +127,19 @@ class SequencerControllerTest {
         JsonNode response = postJson("/internal/sequence/orders",
                 "{\"userId\":2,\"direction\":\"BUY\",\"price\":60000,\"quantity\":0.5}");
 
+        // 断言 accepted 为 true
         assertTrue(response.get("accepted").asBoolean());
         assertEquals(1, response.get("sequenceId").asLong());
         assertEquals(1, response.get("orderId").asLong());
+        // 读出落库事件
         List<SequencedEvent> events = eventStore.loadAll();
+        // 断言事件已落库一笔
         assertEquals(1, events.size());
         assertEquals(EventType.CREATE_ORDER, events.get(0).type());
         assertEquals(2, events.get(0).userId());
         assertEquals(0, new BigDecimal("60000").compareTo(events.get(0).price()));
         assertEquals(0, new BigDecimal("0.5").compareTo(events.get(0).quantity()));
+        // 断言按 sequenceId 投递到 Kafka
         verify(kafkaTemplate).send(eq(EventProducer.TOPIC), eq("1"), anyString());
     }
 
@@ -133,13 +149,17 @@ class SequencerControllerTest {
         JsonNode response = postJson("/internal/sequence/cancel",
                 "{\"userId\":3,\"orderId\":42}");
 
+        // 断言 accepted 为 true
         assertTrue(response.get("accepted").asBoolean());
         assertEquals(1, response.get("sequenceId").asLong());
         assertEquals(42, response.get("orderId").asLong());
+        // 读出落库事件
         List<SequencedEvent> events = eventStore.loadAll();
+        // 断言事件已落库一笔
         assertEquals(1, events.size());
         assertEquals(EventType.CANCEL_ORDER, events.get(0).type());
         assertEquals(42, events.get(0).orderId());
+        // 断言按 sequenceId 投递到 Kafka
         verify(kafkaTemplate).send(eq(EventProducer.TOPIC), eq("1"), anyString());
     }
 
@@ -147,13 +167,18 @@ class SequencerControllerTest {
     @Test
     void eventShouldBePersistedBeforeKafkaSendFailure() {
         CompletableFuture<SendResult<String, String>> failed = new CompletableFuture<>();
+        // 让 future 以异常完成，模拟 Kafka 投递失败
         failed.completeExceptionally(new RuntimeException("broker down"));
         @SuppressWarnings("unchecked")
+        // 构造一个发送必失败的模板替身
         KafkaTemplate<String, String> brokenTemplate = mock(KafkaTemplate.class);
+        // send 返回失败的 future
         when(brokenTemplate.send(anyString(), anyString(), anyString())).thenReturn(failed);
+        // 用失败模板构造控制器
         SequencerController brokenController = new SequencerController(
                 sequencer, eventStore, new EventProducer(brokenTemplate));
 
+        // 断言投递失败向上抛异常
         assertThrows(IllegalStateException.class, () -> brokenController.deposit(
                 new SequencerController.DepositRequest(2, AssetType.USD, new BigDecimal("100"))));
 

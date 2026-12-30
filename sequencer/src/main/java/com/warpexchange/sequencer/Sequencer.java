@@ -56,6 +56,7 @@ public class Sequencer {
     public synchronized SequencedEvent sequenceDeposit(long userId, AssetType assetType,
                                                        BigDecimal amount) {
         long sequenceId = ++lastSequenceId;
+        // 序号自增并组装充值事件，previousId 指向上一个序号
         return SequencedEvent.deposit(sequenceId, sequenceId - 1,
                 System.currentTimeMillis(), userId, assetType, amount);
     }
@@ -72,6 +73,7 @@ public class Sequencer {
     public synchronized SequencedEvent sequenceCreateOrder(long userId, Direction direction,
                                                            BigDecimal price, BigDecimal quantity) {
         long sequenceId = ++lastSequenceId;
+        // 序号自增并组装下单事件，订单号即定序号
         return SequencedEvent.createOrder(sequenceId, sequenceId - 1,
                 System.currentTimeMillis(), userId, direction, price, quantity);
     }
@@ -85,6 +87,7 @@ public class Sequencer {
      */
     public synchronized SequencedEvent sequenceCancelOrder(long userId, long orderId) {
         long sequenceId = ++lastSequenceId;
+        // 序号自增并组装撤单事件
         return SequencedEvent.cancelOrder(sequenceId, sequenceId - 1,
                 System.currentTimeMillis(), userId, orderId);
     }

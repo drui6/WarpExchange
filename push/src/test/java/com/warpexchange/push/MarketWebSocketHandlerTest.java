@@ -55,7 +55,9 @@ class MarketWebSocketHandlerTest {
     @BeforeEach
     void setUp() {
         redisStore = new ConcurrentHashMap<>();
+        // 用内存 Map 构造 Redis 替身
         redisTemplate = TestRedis.newTemplate(redisStore);
+        // 构造被测推送处理器
         handler = new MarketWebSocketHandler(redisTemplate);
     }
 
@@ -66,7 +68,9 @@ class MarketWebSocketHandlerTest {
      */
     private static WebSocketSession openSession() {
         WebSocketSession session = mock(WebSocketSession.class);
+        // 会话默认处于打开状态
         when(session.isOpen()).thenReturn(true);
+        // 返回模拟会话
         return session;
     }
 
@@ -76,18 +80,25 @@ class MarketWebSocketHandlerTest {
         redisStore.put(MarketWebSocketHandler.SNAPSHOT_KEY,
                 "{\"type\":\"market\",\"lastPrice\":\"\",\"buyOrders\":[],\"sellOrders\":[],"
                         + "\"klines\":{\"SECOND\":[],\"MINUTE\":[],\"HOUR\":[],\"DAY\":[]}}");
+        // 准备一个打开的新会话
         WebSocketSession session = openSession();
 
+        // 触发连接建立回调
         handler.afterConnectionEstablished(session);
 
+        // 取出推送的第一条消息并解析
         JsonNode snapshot = captureMessage(session, 1);
+        // 断言快照类型、最新价与空盘口
         assertEquals("market", snapshot.get("type").asText());
         assertEquals("", snapshot.get("lastPrice").asText());
         assertEquals(0, snapshot.get("buyOrders").size());
         assertEquals(0, snapshot.get("sellOrders").size());
+        // 校验四个周期的 K 线都为空数组
         JsonNode klines = snapshot.get("klines");
+        // 遍历四个周期
         for (String interval : new String[]{"SECOND", "MINUTE", "HOUR", "DAY"}) {
             assertTrue(klines.has(interval));
+            // 断言该周期 K 线为空
             assertEquals(0, klines.get(interval).size());
         }
     }
@@ -97,8 +108,10 @@ class MarketWebSocketHandlerTest {
     void afterConnectionEstablishedShouldSendNothingWhenSnapshotMissing() throws Exception {
         WebSocketSession session = openSession();
 
+        // 触发连接建立回调
         handler.afterConnectionEstablished(session);
 
+        // 断言没有发送任何消息
         verify(session, never()).sendMessage(any(TextMessage.class));
     }
 
@@ -106,22 +119,32 @@ class MarketWebSocketHandlerTest {
     @Test
     void broadcastShouldPushSnapshotFromRedisToAllSessions() throws Exception {
         WebSocketSession first = openSession();
+        // 再建第二个会话
         WebSocketSession second = openSession();
+        // 两个会话都建立连接
         handler.afterConnectionEstablished(first);
+        // 第二个会话建立连接
         handler.afterConnectionEstablished(second);
 
+        // 准备第一版快照
         String snapshotV1 = "{\"type\":\"market\",\"lastPrice\":\"60000\",\"buyOrders\":[],"
                 + "\"sellOrders\":[],\"klines\":{}}";
+        // 广播第一版快照
         handler.broadcast(snapshotV1);
+        // 断言两个会话都收到 60000
         assertEquals("60000", captureMessage(first, 1).get("lastPrice").asText());
         assertEquals("60000", captureMessage(second, 1).get("lastPrice").asText());
 
         // quotation 写入新快照后，无参广播读 Redis 最新值
         String snapshotV2 = "{\"type\":\"market\",\"lastPrice\":\"61000\",\"buyOrders\":[],"
                 + "\"sellOrders\":[],\"klines\":{}}";
+        // 模拟 quotation 写入第二版快照
         redisStore.put(MarketWebSocketHandler.SNAPSHOT_KEY, snapshotV2);
+        // 清空之前的发送记录
         clearInvocations(first, second);
+        // 无参广播会读 Redis 最新快照
         handler.broadcast();
+        // 断言两个会话都收到 61000
         assertEquals("61000", captureMessage(first, 1).get("lastPrice").asText());
         assertEquals("61000", captureMessage(second, 1).get("lastPrice").asText());
     }
@@ -130,12 +153,17 @@ class MarketWebSocketHandlerTest {
     @Test
     void broadcastShouldDoNothingWhenSnapshotIsNull() throws Exception {
         WebSocketSession session = openSession();
+        // 先建立一个会话
         handler.afterConnectionEstablished(session);
+        // 清空连接时的首帧记录
         clearInvocations(session);
 
+        // 传 null 广播应直接返回
         handler.broadcast(null);
+        // Redis 里没有快照时无参广播也应直接返回
         handler.broadcast();
 
+        // 断言会话没有收到消息
         verify(session, never()).sendMessage(any(TextMessage.class));
     }
 
@@ -143,22 +171,33 @@ class MarketWebSocketHandlerTest {
     @Test
     void failedSendShouldRemoveSessionButKeepOthers() throws Exception {
         WebSocketSession failing = openSession();
+        // 再建一个正常会话
         WebSocketSession healthy = openSession();
+        // 两个会话都建立连接
         handler.afterConnectionEstablished(failing);
+        // 正常会话建立连接
         handler.afterConnectionEstablished(healthy);
+        // 清空连接时的首帧记录
         clearInvocations(failing, healthy);
+        // 让失败会话发送时抛 IO 异常
         doThrow(new IOException("broken pipe"))
                 .when(failing).sendMessage(any(TextMessage.class));
+        // 准备一份快照
         String snapshot = "{\"type\":\"market\",\"lastPrice\":\"60000\"}";
 
+        // 第一次广播
         handler.broadcast(snapshot);
 
+        // 断言失败会话被尝试发送过一次
         verify(failing, times(1)).sendMessage(any(TextMessage.class));
+        // 断言正常会话收到一次
         verify(healthy, times(1)).sendMessage(any(TextMessage.class));
 
         // 失效连接已被摘除，第二轮广播不再尝试发给它
         handler.broadcast(snapshot);
+        // 断言失败会话不再收到第二次
         verify(failing, times(1)).sendMessage(any(TextMessage.class));
+        // 断言正常会话收到第二次
         verify(healthy, times(2)).sendMessage(any(TextMessage.class));
     }
 
@@ -167,13 +206,18 @@ class MarketWebSocketHandlerTest {
     void connectionSendFailureShouldRemoveSession() throws Exception {
         redisStore.put(MarketWebSocketHandler.SNAPSHOT_KEY,
                 "{\"type\":\"market\",\"lastPrice\":\"60000\"}");
+        // 建一个发送必失败的会话
         WebSocketSession failing = openSession();
+        // 发送时抛 IO 异常
         doThrow(new IOException("broken pipe"))
                 .when(failing).sendMessage(any(TextMessage.class));
 
+        // 断言异常向上抛出
         assertThrows(IOException.class, () -> handler.afterConnectionEstablished(failing));
 
+        // 再广播一次
         handler.broadcast("{\"type\":\"market\",\"lastPrice\":\"61000\"}");
+        // 断言失败会话不会再被发送
         verify(failing, times(1)).sendMessage(any(TextMessage.class));
     }
 
@@ -181,12 +225,17 @@ class MarketWebSocketHandlerTest {
     @Test
     void closedConnectionShouldNotReceiveBroadcast() throws Exception {
         WebSocketSession session = openSession();
+        // 建立会话
         handler.afterConnectionEstablished(session);
+        // 清空连接时的首帧记录
         clearInvocations(session);
 
+        // 触发连接关闭回调
         handler.afterConnectionClosed(session, CloseStatus.NORMAL);
+        // 广播一次
         handler.broadcast("{\"type\":\"market\",\"lastPrice\":\"60000\"}");
 
+        // 断言已关闭的会话不再收到消息
         verify(session, never()).sendMessage(any(TextMessage.class));
     }
 
@@ -200,7 +249,9 @@ class MarketWebSocketHandlerTest {
      */
     private static JsonNode captureMessage(WebSocketSession session, int index) throws Exception {
         ArgumentCaptor<TextMessage> captor = ArgumentCaptor.forClass(TextMessage.class);
+        // 捕获发送过的文本消息
         verify(session, times(index)).sendMessage(captor.capture());
+        // 取第 index 条消息体并解析成 JSON
         return MAPPER.readTree(captor.getAllValues().get(index - 1).getPayload());
     }
 }

@@ -37,9 +37,12 @@ class ApiApplicationTest {
     @Test
     void contextShouldExposeCoreBeansAsSingletonsWithoutLocalEngine() {
         SequencerClient sequencerClient = context.getBean(SequencerClient.class);
+        // 从容器取出用户服务
         UserService userService = context.getBean(UserService.class);
+        // 从容器取出引擎查询客户端
         EngineClient engineClient = context.getBean(EngineClient.class);
 
+        // 三个核心 Bean 都非空
         assertNotNull(sequencerClient);
         assertNotNull(userService);
         assertNotNull(engineClient);
@@ -61,6 +64,7 @@ class ApiApplicationTest {
     @Test
     void applicationYmlShouldConfigureNameAndPort() {
         assertEquals("warp-api", applicationName);
+        // 端口固定为 8081
         assertEquals(8081, serverPort);
     }
 }

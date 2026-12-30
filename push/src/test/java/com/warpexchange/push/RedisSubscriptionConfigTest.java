@@ -29,12 +29,17 @@ class RedisSubscriptionConfigTest {
     void onMarketUpdatedShouldBroadcastUtf8JsonToHandler() {
         MarketWebSocketHandler handler = mock(MarketWebSocketHandler.class);
         Message message = mock(Message.class);
+        // 准备快照 JSON 字符串
         String snapshot = "{\"type\":\"market\",\"lastPrice\":\"60000\"}";
+        // 消息体返回 UTF-8 字节
         when(message.getBody()).thenReturn(snapshot.getBytes(StandardCharsets.UTF_8));
 
+        // 拿到频道消息回调
         MessageListener listener = RedisSubscriptionConfig.onMarketUpdated(handler);
+        // 触发回调
         listener.onMessage(message, null);
 
+        // 断言处理器收到原样的快照字符串
         verify(handler).broadcast(snapshot);
     }
 
@@ -42,11 +47,14 @@ class RedisSubscriptionConfigTest {
     @Test
     void containerShouldUseProvidedConnectionFactory() {
         RedisConnectionFactory connectionFactory = mock(RedisConnectionFactory.class);
+        // 推送处理器用替身
         MarketWebSocketHandler handler = mock(MarketWebSocketHandler.class);
 
+        // 用替身连接工厂构造监听容器
         RedisMessageListenerContainer container = new RedisSubscriptionConfig()
                 .redisMessageListenerContainer(connectionFactory, handler);
 
+        // 断言容器使用了传入的连接工厂
         assertSame(connectionFactory, container.getConnectionFactory());
     }
 }

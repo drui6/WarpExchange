@@ -80,6 +80,7 @@ public class TradingEngine {
         for (MatchResult match : matches) {
             clearingService.settle(match);
         }
+        // 返回订单与本次成交列表
         return new CreateOrderResult(order, matches);
     }
 
@@ -90,9 +91,11 @@ public class TradingEngine {
      */
     public synchronized OrderEntity cancelOrder(long userId, long orderId) {
         OrderEntity order = orderService.getOrder(orderId);
+        // 订单不存在或不属于当前用户，拒绝撤单
         if (order == null || order.getUserId() != userId) {
             return null;
         }
+        // 交给清算系统摘簿、解冻、改状态
         return clearingService.cancelOrder(orderId);
     }
 
@@ -158,12 +161,15 @@ public class TradingEngine {
         if (event.sequenceId() <= lastProcessedSequenceId) {
             return new ProcessResult(ProcessStatus.DUPLICATE, null, List.of());
         }
+        // previousId 对不上说明中间丢事件，返回 GAP 不处理
         if (event.previousId() != lastProcessedSequenceId) {
             return new ProcessResult(ProcessStatus.GAP, null, List.of());
         }
+        // 按事件类型分发到对应业务
         ProcessResult result = switch (event.type()) {
             case DEPOSIT -> {
                 deposit(event.userId(), event.assetType(), event.amount());
+                // 充值处理完成，无订单结果与成交
                 yield new ProcessResult(ProcessStatus.PROCESSED, null, List.of());
             }
             case CREATE_ORDER -> {
@@ -171,16 +177,19 @@ public class TradingEngine {
                         event.sequenceId(), event.orderId(), event.userId(),
                         event.direction(), event.price(), event.quantity(),
                         event.createdAt());
+                // 下单处理完成，带回订单结果与成交列表
                 yield new ProcessResult(ProcessStatus.PROCESSED, orderResult,
                         orderResult.matches());
             }
             case CANCEL_ORDER -> {
                 cancelOrder(event.userId(), event.orderId());
+                // 撤单处理完成，无订单结果与成交
                 yield new ProcessResult(ProcessStatus.PROCESSED, null, List.of());
             }
         };
         // 处理成功才推进序号，失败抛异常时序号不动，事件可以重试
         lastProcessedSequenceId = event.sequenceId();
+        // 返回处理结果
         return result;
     }
 

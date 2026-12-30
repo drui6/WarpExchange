@@ -25,14 +25,20 @@ class WebSocketConfigTest {
         MarketWebSocketHandler handler = new MarketWebSocketHandler(
                 TestRedis.newTemplate(new ConcurrentHashMap<>()));
         WebSocketHandlerRegistry registry = mock(WebSocketHandlerRegistry.class);
+        // 注册结果替身
         WebSocketHandlerRegistration registration = mock(WebSocketHandlerRegistration.class);
+        // 注册 /ws/market 时返回该注册结果
         when(registry.addHandler(handler, "/ws/market")).thenReturn(registration);
+        // 设置允许来源时返回自身便于链式调用
         when(registration.setAllowedOrigins("http://localhost:8080", "http://localhost:5173"))
                 .thenReturn(registration);
 
+        // 调用配置类注册端点
         new WebSocketConfig(handler).registerWebSocketHandlers(registry);
 
+        // 断言注册了 /ws/market 端点
         verify(registry).addHandler(handler, "/ws/market");
+        // 断言放行 8080 与 5173 两个来源
         verify(registration).setAllowedOrigins("http://localhost:8080", "http://localhost:5173");
     }
 }

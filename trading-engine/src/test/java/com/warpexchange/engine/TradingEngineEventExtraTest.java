@@ -53,6 +53,7 @@ class TradingEngineEventExtraTest {
     private static void assertAvailable(TradingEngine engine, long userId,
                                         AssetType type, String expected) {
         BigDecimal actual = engine.getAssets(userId).get(type).getAvailable();
+        // 用 compareTo 比较，避免精度差异
         assertEquals(0, bd(expected).compareTo(actual),
                 "user " + userId + " " + type + " expected " + expected + " but was " + actual);
     }
@@ -61,11 +62,14 @@ class TradingEngineEventExtraTest {
     @Test
     void depositEventShouldCreditBalanceAndAdvanceSequence() {
         TradingEngine engine = new TradingEngine();
+        // 准备 1 号充值事件：给买家充 61000 美元
         SequencedEvent event = SequencedEvent.deposit(1, 0, 1000L,
                 BUYER, AssetType.USD, bd("61000"));
 
+        // 处理充值事件
         ProcessResult result = engine.processEvent(event);
 
+        // 状态为 PROCESSED 且序号推进到 1
         assertEquals(ProcessStatus.PROCESSED, result.status());
         assertNull(result.orderResult());
         assertTrue(result.matches().isEmpty());
@@ -78,13 +82,16 @@ class TradingEngineEventExtraTest {
     @Test
     void createOrderEventsShouldMatchAndSettleThroughEventEntry() {
         TradingEngine engine = new TradingEngine();
+        // 事件 1：卖家充 1 个 BTC
         engine.processEvent(SequencedEvent.deposit(1, 0, 1000L,
                 SELLER, AssetType.BTC, bd("1")));
+        // 事件 2：买家充 61000 美元
         engine.processEvent(SequencedEvent.deposit(2, 1, 1100L,
                 BUYER, AssetType.USD, bd("61000")));
         // 卖家挂单 60000 卖 1 BTC
         ProcessResult sellResult = engine.processEvent(SequencedEvent.createOrder(3, 2, 1200L,
                 SELLER, Direction.SELL, bd("60000"), bd("1")));
+        // 卖单挂簿成功，无成交
         assertEquals(ProcessStatus.PROCESSED, sellResult.status());
         assertNotNull(sellResult.orderResult());
         assertTrue(sellResult.orderResult().success());
@@ -93,6 +100,7 @@ class TradingEngineEventExtraTest {
         // 买家 61000 吃单，按 60000 成交并退差价
         ProcessResult buyResult = engine.processEvent(SequencedEvent.createOrder(4, 3, 1300L,
                 BUYER, Direction.BUY, bd("61000"), bd("1")));
+        // 买单吃单成功，产生一笔成交
         assertEquals(ProcessStatus.PROCESSED, buyResult.status());
         assertEquals(1, buyResult.matches().size());
         assertEquals(0, bd("60000").compareTo(buyResult.matches().get(0).price()));
@@ -110,8 +118,10 @@ class TradingEngineEventExtraTest {
     @Test
     void olderEventShouldBeTreatedAsDuplicate() {
         TradingEngine engine = new TradingEngine();
+        // 事件 1：买家充 1000 美元
         engine.processEvent(SequencedEvent.deposit(1, 0, 1000L,
                 BUYER, AssetType.USD, bd("1000")));
+        // 事件 2：买家再充 1000 美元
         engine.processEvent(SequencedEvent.deposit(2, 1, 1100L,
                 BUYER, AssetType.USD, bd("1000")));
 
@@ -119,6 +129,7 @@ class TradingEngineEventExtraTest {
         ProcessResult stale = engine.processEvent(SequencedEvent.deposit(1, 0, 1000L,
                 BUYER, AssetType.USD, bd("1000")));
 
+        // 迟到事件返回 DUPLICATE，余额只入账两次
         assertEquals(ProcessStatus.DUPLICATE, stale.status());
         assertAvailable(engine, BUYER, AssetType.USD, "2000");
         assertEquals(2, engine.getLastProcessedSequenceId());
@@ -128,15 +139,20 @@ class TradingEngineEventExtraTest {
     @Test
     void cancelOrderEventShouldUnfreezeRemainingAssets() {
         TradingEngine engine = new TradingEngine();
+        // 事件 1：买家充 61000 美元
         engine.processEvent(SequencedEvent.deposit(1, 0, 1000L,
                 BUYER, AssetType.USD, bd("61000")));
+        // 事件 2：买家挂 1 BTC @ 60000
         engine.processEvent(SequencedEvent.createOrder(2, 1, 1100L,
                 BUYER, Direction.BUY, bd("60000"), bd("1")));
+        // 冻结 60000 后可用剩 1000
         assertAvailable(engine, BUYER, AssetType.USD, "1000");
 
+        // 事件 3：买家撤销自己的买单
         ProcessResult cancel = engine.processEvent(SequencedEvent.cancelOrder(3, 2, 1200L,
                 BUYER, 2));
 
+        // 撤单事件处理成功，资产解冻
         assertEquals(ProcessStatus.PROCESSED, cancel.status());
         assertNull(cancel.orderResult());
         assertTrue(cancel.matches().isEmpty());
@@ -151,8 +167,10 @@ class TradingEngineEventExtraTest {
     @Test
     void cancelByWrongUserShouldBeIgnoredButStillAdvanceSequence() {
         TradingEngine engine = new TradingEngine();
+        // 事件 1：买家充 61000 美元
         engine.processEvent(SequencedEvent.deposit(1, 0, 1000L,
                 BUYER, AssetType.USD, bd("61000")));
+        // 事件 2：买家挂 1 BTC @ 60000
         engine.processEvent(SequencedEvent.createOrder(2, 1, 1100L,
                 BUYER, Direction.BUY, bd("60000"), bd("1")));
 
@@ -160,6 +178,7 @@ class TradingEngineEventExtraTest {
         ProcessResult result = engine.processEvent(SequencedEvent.cancelOrder(3, 2, 1200L,
                 SELLER, 2));
 
+        // 越权撤单被拒但事件仍算已处理
         assertEquals(ProcessStatus.PROCESSED, result.status());
         assertEquals(3, engine.getLastProcessedSequenceId());
         assertEquals(1, engine.getOrders(BUYER).size());
@@ -171,6 +190,7 @@ class TradingEngineEventExtraTest {
     @Test
     void failedCreateOrderEventShouldStillAdvanceSequence() {
         TradingEngine engine = new TradingEngine();
+        // 事件 1：买家只充 100 美元
         engine.processEvent(SequencedEvent.deposit(1, 0, 1000L,
                 BUYER, AssetType.USD, bd("100")));
 
@@ -178,14 +198,17 @@ class TradingEngineEventExtraTest {
         ProcessResult failed = engine.processEvent(SequencedEvent.createOrder(2, 1, 1100L,
                 BUYER, Direction.BUY, bd("60000"), bd("1")));
 
+        // 下单失败仍返回 PROCESSED
         assertEquals(ProcessStatus.PROCESSED, failed.status());
         assertFalse(failed.orderResult().success());
         assertTrue(failed.matches().isEmpty());
         assertEquals(2, engine.getLastProcessedSequenceId());
         assertAvailable(engine, BUYER, AssetType.USD, "100");
 
+        // 事件 3：买家再充 200 美元
         ProcessResult next = engine.processEvent(SequencedEvent.deposit(3, 2, 1200L,
                 BUYER, AssetType.USD, bd("200")));
+        // 后续事件照常处理，余额累加
         assertEquals(ProcessStatus.PROCESSED, next.status());
         assertAvailable(engine, BUYER, AssetType.USD, "300");
         assertTrue(engine.checkTotalZero());
@@ -195,7 +218,9 @@ class TradingEngineEventExtraTest {
     @Test
     void replayingSameEventStreamOnTwoEnginesShouldEndInSameState() {
         TradingEngine first = new TradingEngine();
+        // 第二个引擎从空状态开始
         TradingEngine second = new TradingEngine();
+        // 准备同一份事件流：充值、挂单、吃单
         SequencedEvent[] stream = {
                 SequencedEvent.deposit(1, 0, 1000L, SELLER, AssetType.BTC, bd("1")),
                 SequencedEvent.deposit(2, 1, 1100L, BUYER, AssetType.USD, bd("61000")),
@@ -205,12 +230,14 @@ class TradingEngineEventExtraTest {
                         bd("61000"), bd("1"))
         };
 
+        // 两个引擎依次重放同一事件流
         for (TradingEngine engine : new TradingEngine[]{first, second}) {
             for (SequencedEvent event : stream) {
                 assertEquals(ProcessStatus.PROCESSED, engine.processEvent(event).status());
             }
         }
 
+        // 两边最终序号都为 4
         assertEquals(4, first.getLastProcessedSequenceId());
         assertEquals(4, second.getLastProcessedSequenceId());
         assertAvailable(first, BUYER, AssetType.USD, "1000");

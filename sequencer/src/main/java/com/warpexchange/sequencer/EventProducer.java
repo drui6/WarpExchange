@@ -64,6 +64,7 @@ public class EventProducer {
                 // 恢复中断标志，不吞掉线程中断信号
                 Thread.currentThread().interrupt();
             }
+            // 包装成运行时异常向上抛出，让接口返回失败
             throw new IllegalStateException("failed to publish event " + event.sequenceId(), e);
         }
     }

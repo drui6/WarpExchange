@@ -19,9 +19,12 @@ class ProcessedEventConsumerTest {
         SnapshotPublisher snapshotPublisher = mock(SnapshotPublisher.class);
         ProcessedEventConsumer consumer = new ProcessedEventConsumer(snapshotPublisher);
 
+        // 收到下单已处理通知
         consumer.onProcessed("{\"sequenceId\":41,\"type\":\"CREATE_ORDER\"}");
+        // 收到撤单已处理通知
         consumer.onProcessed("{\"sequenceId\":42,\"type\":\"CANCEL_ORDER\"}");
 
+        // 断言每次通知都刷新快照
         verify(snapshotPublisher, times(2)).publish();
     }
 }

@@ -41,8 +41,11 @@ class ClearingServiceTest {
     /** 每个测试前重建四组件，保证用例之间互不影响。 */
     private void initServices() {
         assetService = new AssetService();
+        // 基于同一资产系统构造订单系统
         orderService = new OrderService(assetService);
+        // 新建撮合引擎
         matchingEngine = new MatchingEngine();
+        // 组装清算服务
         clearingService = new ClearingService(assetService, orderService, matchingEngine);
     }
 
@@ -72,7 +75,9 @@ class ClearingServiceTest {
                                             Direction direction, String price, String quantity) {
         OrderEntity order = orderService.createOrder(sequenceId, orderId, userId, direction,
                 new BigDecimal(price), new BigDecimal(quantity), sequenceId * 1000L);
+        // 下单必须成功，否则后续断言无意义
         assertNotNull(order, "createOrder should succeed");
+        // 返回撮合结果列表
         return matchingEngine.processOrder(order);
     }
 
@@ -80,18 +85,25 @@ class ClearingServiceTest {
     @Test
     void fullMatchShouldPaySellerRefundPriceDifferenceAndRemoveBothOrders() {
         initServices();
+        // 买家充 61000 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("61000"));
+        // 卖家充 1 个 BTC
         assetService.deposit(SELLER, AssetType.BTC, new BigDecimal("1"));
 
         // 卖家挂 1 BTC @ 60000，买家出 61000 吃单
         assertTrue(placeAndMatch(1L, 101L, SELLER, Direction.SELL, "60000", "1").isEmpty());
+        // 买家出 61000 吃单，产生一笔成交
         List<MatchResult> matches = placeAndMatch(2L, 102L, BUYER, Direction.BUY, "61000", "1");
 
+        // 按 Maker 价 60000 成交 1 BTC
         assertEquals(1, matches.size());
+        // 取成交结果核对价格与数量
         MatchResult match = matches.get(0);
+        // 成交价取卖家挂单价
         assertAmount("60000", match.price());
         assertAmount("1", match.quantity());
 
+        // 执行清算划转
         clearingService.settle(match);
 
         // 买家：按 61000 冻结，实付 60000，退回差价 1000；拿到 1 BTC
@@ -119,17 +131,22 @@ class ClearingServiceTest {
     @Test
     void partialFillShouldRefundDifferenceOnFilledPartAndKeepBuyOrderActive() {
         initServices();
+        // 买家充 61000 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("61000"));
+        // 卖家充 0.4 个 BTC
         assetService.deposit(SELLER, AssetType.BTC, new BigDecimal("0.4"));
 
         // 卖家挂 0.4 BTC @ 60000；买家挂 1 BTC @ 61000，只吃到 0.4
         placeAndMatch(1L, 201L, SELLER, Direction.SELL, "60000", "0.4");
+        // 买家出 61000 买 1 BTC，只吃到 0.4
         List<MatchResult> matches = placeAndMatch(2L, 202L, BUYER, Direction.BUY, "61000", "1");
 
+        // 成交一笔，按 Maker 价 60000 成交 0.4 BTC
         assertEquals(1, matches.size());
         assertAmount("60000", matches.get(0).price());
         assertAmount("0.4", matches.get(0).quantity());
 
+        // 执行清算划转
         clearingService.settle(matches.get(0));
 
         // 买家：实付 24000，差价 (61000-60000)*0.4 = 400 退回可用；剩余冻结 61000*0.6 = 36600
@@ -144,7 +161,9 @@ class ClearingServiceTest {
 
         // 卖单完全成交被移除；买单部分成交仍在活动名单，剩余 0.6 挂在买盘
         assertNull(orderService.getOrder(201L));
+        // 取剩余买单核对状态与未成交量
         OrderEntity restingBuy = orderService.getOrder(202L);
+        // 买单仍在活动名单
         assertNotNull(restingBuy);
         assertEquals(OrderStatus.PARTIALLY_FILLED, restingBuy.getStatus());
         assertAmount("0.6", restingBuy.getUnfilledQuantity());
@@ -160,18 +179,23 @@ class ClearingServiceTest {
     @Test
     void sellTakerMatchingBuyMakerShouldSettleWithCorrectRoles() {
         initServices();
+        // 买家充 61000 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("61000"));
+        // 卖家充 1 个 BTC
         assetService.deposit(SELLER, AssetType.BTC, new BigDecimal("1"));
 
         // 买家先挂 0.5 BTC @ 61000（maker），卖家出 0.5 BTC @ 60000（taker）吃单
         assertTrue(placeAndMatch(1L, 301L, BUYER, Direction.BUY, "61000", "0.5").isEmpty());
+        // 卖家出 0.5 BTC 吃买单，产生一笔成交
         List<MatchResult> matches = placeAndMatch(2L, 302L, SELLER, Direction.SELL, "60000", "0.5");
 
+        // 成交一笔，核对成交价与数量
         assertEquals(1, matches.size());
         // 按 maker 价成交：61000
         assertAmount("61000", matches.get(0).price());
         assertAmount("0.5", matches.get(0).quantity());
 
+        // 执行清算划转
         clearingService.settle(matches.get(0));
 
         // 买家：冻结 61000*0.5 = 30500 全部付清，无差价可退；剩下 30500 可用，收到 0.5 BTC
@@ -194,21 +218,33 @@ class ClearingServiceTest {
     @Test
     void takerEatingMultipleMakersShouldSettleEachMatchAndOnlyRemoveFullyFilled() {
         initServices();
+        // 三个卖家分别挂不同价位的卖单
         long seller1 = 11L;
+        // 第二个卖家 ID
         long seller2 = 12L;
+        // 第三个卖家 ID
         long seller3 = 13L;
+        // 买家充 70000 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("70000"));
+        // 卖家 1 充 0.3 个 BTC
         assetService.deposit(seller1, AssetType.BTC, new BigDecimal("0.3"));
+        // 卖家 2 充 0.3 个 BTC
         assetService.deposit(seller2, AssetType.BTC, new BigDecimal("0.3"));
+        // 卖家 3 充 0.5 个 BTC
         assetService.deposit(seller3, AssetType.BTC, new BigDecimal("0.5"));
 
+        // 卖家 1 挂 0.3 BTC @ 60000
         placeAndMatch(1L, 401L, seller1, Direction.SELL, "60000", "0.3");
+        // 卖家 2 挂 0.3 BTC @ 60100
         placeAndMatch(2L, 402L, seller2, Direction.SELL, "60100", "0.3");
+        // 卖家 3 挂 0.5 BTC @ 60200
         placeAndMatch(3L, 403L, seller3, Direction.SELL, "60200", "0.5");
 
         // 买家出 60200 买 0.8：吃光 s1(0.3@60000)、s2(0.3@60100)，再吃 s3 0.2@60200（剩 0.3）
         List<MatchResult> matches = placeAndMatch(10L, 404L, BUYER, Direction.BUY, "60200", "0.8");
+        // 一笔买单吃掉三个卖单，产生三笔成交
         assertEquals(3, matches.size());
+        // 逐笔清算
         for (MatchResult match : matches) {
             clearingService.settle(match);
         }
@@ -230,7 +266,9 @@ class ClearingServiceTest {
         assertNull(orderService.getOrder(404L));
         assertNull(orderService.getOrder(401L));
         assertNull(orderService.getOrder(402L));
+        // 取部分成交的卖单核对状态与未成交量
         OrderEntity restingSell = orderService.getOrder(403L);
+        // 卖单仍在活动名单
         assertNotNull(restingSell);
         assertEquals(OrderStatus.PARTIALLY_FILLED, restingSell.getStatus());
         assertAmount("0.3", restingSell.getUnfilledQuantity());
@@ -249,16 +287,22 @@ class ClearingServiceTest {
     @Test
     void cancelOrderShouldUnfreezeAndRemoveRestingBuyAndSellOrders() {
         initServices();
+        // 买家充 61000 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("61000"));
+        // 卖家充 1 个 BTC
         assetService.deposit(SELLER, AssetType.BTC, new BigDecimal("1"));
 
+        // 买家挂 1 BTC @ 61000
         placeAndMatch(1L, 501L, BUYER, Direction.BUY, "61000", "1");
+        // 卖家挂 1 BTC @ 65000，双方不交叉
         placeAndMatch(2L, 502L, SELLER, Direction.SELL, "65000", "1");
+        // 买盘与卖盘各有一笔挂单
         assertEquals(1, matchingEngine.getBuyBook().size());
         assertEquals(1, matchingEngine.getSellBook().size());
 
         // 撤买单：退 61000 USD，摘单簿，状态取消，移出活动名单
         OrderEntity cancelledBuy = clearingService.cancelOrder(501L);
+        // 撤单返回被撤销的订单
         assertNotNull(cancelledBuy);
         assertEquals(OrderStatus.CANCELLED, cancelledBuy.getStatus());
         assertAmount("61000", assetService.getAsset(BUYER, AssetType.USD).getAvailable());
@@ -269,6 +313,7 @@ class ClearingServiceTest {
 
         // 撤卖单：退 1 BTC
         OrderEntity cancelledSell = clearingService.cancelOrder(502L);
+        // 撤单返回被撤销的订单
         assertNotNull(cancelledSell);
         assertEquals(OrderStatus.CANCELLED, cancelledSell.getStatus());
         assertAmount("1", assetService.getAsset(SELLER, AssetType.BTC).getAvailable());
@@ -287,13 +332,18 @@ class ClearingServiceTest {
     @Test
     void cancelPartiallyFilledOrderShouldOnlyUnfreezeRemainingAmount() {
         initServices();
+        // 买家充 61000 美元
         assetService.deposit(BUYER, AssetType.USD, new BigDecimal("61000"));
+        // 卖家充 0.4 个 BTC
         assetService.deposit(SELLER, AssetType.BTC, new BigDecimal("0.4"));
 
         // 买家挂 1 BTC @ 61000；卖家 0.4 BTC @ 61000 吃掉 0.4，买家剩 0.6 挂簿
         placeAndMatch(1L, 601L, BUYER, Direction.BUY, "61000", "1");
+        // 卖家出 0.4 BTC 吃单，产生一笔成交
         List<MatchResult> matches = placeAndMatch(2L, 602L, SELLER, Direction.SELL, "61000", "0.4");
+        // 成交一笔并清算
         assertEquals(1, matches.size());
+        // 执行清算划转
         clearingService.settle(matches.get(0));
 
         // 清算后：买家已付 24400，冻结 36600；卖家已收 24400，买家有 0.4 BTC
@@ -303,6 +353,7 @@ class ClearingServiceTest {
 
         // 撤销剩余买单：只退剩余 0.6 对应的 36600 USD
         OrderEntity cancelled = clearingService.cancelOrder(601L);
+        // 撤单返回被撤销的订单
         assertNotNull(cancelled);
         assertEquals(OrderStatus.CANCELLED, cancelled.getStatus());
         assertAmount("36600", assetService.getAsset(BUYER, AssetType.USD).getAvailable());
@@ -324,13 +375,17 @@ class ClearingServiceTest {
         // 绕过资产冻结，直接构造两笔订单和撮合结果，买家冻结栏是 0，付款必然失败
         OrderEntity buyOrder = new OrderEntity(1L, 1L, BUYER, Direction.BUY,
                 new BigDecimal("60000"), new BigDecimal("1"), 0L);
+        // 构造卖单
         OrderEntity sellOrder = new OrderEntity(2L, 2L, SELLER, Direction.SELL,
                 new BigDecimal("60000"), new BigDecimal("1"), 0L);
+        // 构造买卖双方账本不一致的成交结果
         MatchResult inconsistent = new MatchResult(buyOrder, sellOrder,
                 new BigDecimal("60000"), new BigDecimal("1"));
 
+        // 清算失败应抛 IllegalStateException
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> clearingService.settle(inconsistent));
+        // 异常信息指出 USD 付款失败
         assertTrue(ex.getMessage().contains("pay USD"),
                 () -> "unexpected message: " + ex.getMessage());
         assertTrue(assetService.checkTotalZero());

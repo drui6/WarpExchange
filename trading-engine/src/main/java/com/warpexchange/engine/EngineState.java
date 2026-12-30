@@ -52,6 +52,7 @@ public class EngineState {
                 rs.getBigDecimal("amount")));
         // 与实时消费走同一入口，保证重放结果一致
         events.forEach(tradingEngine::processEvent);
+        // 启动日志：重放事件数、最后序号与对账结果
         System.out.println("引擎重放完成，事件数=" + events.size()
                 + "，最后序号=" + tradingEngine.getLastProcessedSequenceId()
                 + "，对账=" + tradingEngine.checkTotalZero());

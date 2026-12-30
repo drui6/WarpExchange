@@ -33,6 +33,7 @@ class UiApplicationTest {
     @Test
     void applicationYmlShouldConfigureNameAndPort() {
         assertEquals("warp-ui", applicationName);
+        // 端口固定为 8080
         assertEquals(8080, serverPort);
     }
 
@@ -40,8 +41,11 @@ class UiApplicationTest {
     @Test
     void staticIndexHtmlShouldBePackaged() throws Exception {
         ClassPathResource page = new ClassPathResource("static/index.html");
+        // 断言静态页面存在
         assertTrue(page.exists());
+        // 按 UTF-8 读取页面内容
         String html = page.getContentAsString(StandardCharsets.UTF_8);
+        // 断言页面标题正确
         assertTrue(html.contains("Warp Exchange"));
         assertTrue(html.contains("http://localhost:8081/api"));
         // 行情改走 WebSocket 推送：连接地址、周期切换本地重绘、refreshAll 里不再调 refreshMarket

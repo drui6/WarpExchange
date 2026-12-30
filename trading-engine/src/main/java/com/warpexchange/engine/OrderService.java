@@ -64,16 +64,21 @@ public class OrderService {
             case BUY -> assetService.freeze(userId, AssetType.USD, price.multiply(quantity));
             case SELL -> assetService.freeze(userId, AssetType.BTC, quantity);
         };
+        // 冻结失败（余额不足）返回 null，下单失败
         if (!frozen) {
             return null;
         }
         // 第二步：建订单，登记进两个索引
         OrderEntity order = new OrderEntity(orderId, sequenceId, userId,
                 direction, price, quantity, createdAt);
+        // 登记订单 ID 索引
         activeOrders.put(orderId, order);
+        // 登记用户订单索引，该用户第一笔单时自动建子 Map
         userOrders.computeIfAbsent(userId, id -> new ConcurrentHashMap<>())
                 .put(orderId, order);
+        // 写入全量档案，成交或撤销后仍保留
         allOrders.put(order.getOrderId(), order);
+        // 返回创建成功的订单
         return order;
     }
 
@@ -85,6 +90,7 @@ public class OrderService {
     /** 查某个用户全部活动订单。 */
     public List<OrderEntity> getOrders(long userId) {
         Map<Long, OrderEntity> orders = userOrders.get(userId);
+        // 用户没有活动订单返回空列表
         return orders == null ? List.of() : List.copyOf(orders.values());
     }
 
@@ -104,7 +110,9 @@ public class OrderService {
         if (activeOrders.remove(order.getOrderId()) == null) {
             throw new IllegalStateException("order not found: " + order.getOrderId());
         }
+        // 取该用户的活动订单子 Map
         Map<Long, OrderEntity> orders = userOrders.get(order.getUserId());
+        // 用户索引里删不到说明状态已乱
         if (orders == null || orders.remove(order.getOrderId()) == null) {
             throw new IllegalStateException("user order not found: " + order.getOrderId());
         }

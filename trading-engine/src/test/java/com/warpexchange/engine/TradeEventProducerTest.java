@@ -43,15 +43,22 @@ class TradeEventProducerTest {
     void sendShouldPublishJsonWithSequenceIdKey() throws Exception {
         KafkaTemplate<String, String> template = mockTemplate(
                 CompletableFuture.completedFuture(null));
+        // 用替身模板构造被测生产者
         TradeEventProducer producer = new TradeEventProducer(template);
+        // 准备一笔成交事件：序号 4、吃单 4、挂单 3、价 60000、量 1
         TradeEvent trade = new TradeEvent(4, 4, 3,
                 new BigDecimal("60000"), new BigDecimal("1"), 1003L);
 
+        // 发送成交事件
         producer.send(trade);
 
+        // 捕获发送时传入的 key 与消息体
         ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        // 捕获消息体 JSON
         ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+        // 校验发到 trade-events 主题且 key 为序号
         verify(template).send(eq(TradeEventProducer.TOPIC), key.capture(), json.capture());
+        // key 等于 sequenceId
         assertEquals("4", key.getValue());
         assertEquals(trade, MAPPER.readValue(json.getValue(), TradeEvent.class));
     }
@@ -60,14 +67,20 @@ class TradeEventProducerTest {
     @Test
     void sendShouldFailWhenBrokerRejects() {
         CompletableFuture<Object> failed = new CompletableFuture<>();
+        // 模拟 broker 拒绝，future 异常完成
         failed.completeExceptionally(new RuntimeException("broker down"));
+        // 构造返回失败 future 的模板替身
         KafkaTemplate<String, String> template = mockTemplate(failed);
+        // 用替身模板构造被测生产者
         TradeEventProducer producer = new TradeEventProducer(template);
+        // 准备一笔成交事件
         TradeEvent trade = new TradeEvent(4, 4, 3,
                 new BigDecimal("60000"), new BigDecimal("1"), 1003L);
 
+        // 发送失败应同步抛 IllegalStateException
         IllegalStateException e = assertThrows(IllegalStateException.class,
                 () -> producer.send(trade));
+        // 异常信息包含发布失败提示，原因保留 ExecutionException
         assertTrue(e.getMessage().contains("failed to publish trade"));
         assertInstanceOf(ExecutionException.class, e.getCause());
     }
@@ -76,12 +89,16 @@ class TradeEventProducerTest {
     @Test
     void sendShouldFailOnTimeout() {
         KafkaTemplate<String, String> template = mockTemplate(new CompletableFuture<>());
+        // 用替身模板构造被测生产者
         TradeEventProducer producer = new TradeEventProducer(template);
+        // 准备一笔成交事件
         TradeEvent trade = new TradeEvent(4, 4, 3,
                 new BigDecimal("60000"), new BigDecimal("1"), 1003L);
 
+        // 5 秒未确认应抛 IllegalStateException
         IllegalStateException e = assertThrows(IllegalStateException.class,
                 () -> producer.send(trade));
+        // 根因是 TimeoutException
         assertInstanceOf(TimeoutException.class, e.getCause());
     }
 
@@ -89,13 +106,18 @@ class TradeEventProducerTest {
     @Test
     void sendShouldRestoreInterruptFlagOnInterruption() {
         KafkaTemplate<String, String> template = mockTemplate(new CompletableFuture<>());
+        // 用替身模板构造被测生产者
         TradeEventProducer producer = new TradeEventProducer(template);
+        // 准备一笔成交事件
         TradeEvent trade = new TradeEvent(4, 4, 3,
                 new BigDecimal("60000"), new BigDecimal("1"), 1003L);
+        // 先给当前线程打上中断标志
         Thread.currentThread().interrupt();
+        // 发送被中断时抛出异常并恢复中断标志
         try {
             IllegalStateException e = assertThrows(IllegalStateException.class,
                     () -> producer.send(trade));
+            // 根因是 InterruptedException
             assertInstanceOf(InterruptedException.class, e.getCause());
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
@@ -108,8 +130,10 @@ class TradeEventProducerTest {
     @SuppressWarnings("unchecked")
     private static KafkaTemplate<String, String> mockTemplate(CompletableFuture<?> future) {
         KafkaTemplate<String, String> template = mock(KafkaTemplate.class);
+        // 任意主题、key、消息体都返回指定 future
         when(template.send(anyString(), anyString(), anyString()))
                 .thenReturn((CompletableFuture) future);
+        // 返回替身模板
         return template;
     }
 }

@@ -39,9 +39,12 @@ public class RedisSubscriptionConfig {
             RedisConnectionFactory connectionFactory,
             MarketWebSocketHandler marketHandler) {
         RedisMessageListenerContainer container = new RedisMessageListenerContainer();
+        // 设置 Redis 连接工厂
         container.setConnectionFactory(connectionFactory);
+        // 订阅 market-updated 频道并注册回调
         container.addMessageListener(onMarketUpdated(marketHandler),
                 new ChannelTopic(MarketWebSocketHandler.CHANNEL));
+        // 返回配置好的监听容器
         return container;
     }
 

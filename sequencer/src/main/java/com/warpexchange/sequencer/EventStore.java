@@ -92,6 +92,7 @@ public class EventStore {
     public long maxSequenceId() {
         Long max = jdbcTemplate.queryForObject(
                 "SELECT MAX(sequence_id) FROM sequenced_events", Long.class);
+        // 事件表为空时返回 0，定序器从 1 开始续号
         return max == null ? 0L : max;
     }
 }

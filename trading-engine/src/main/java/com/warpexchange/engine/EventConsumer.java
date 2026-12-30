@@ -52,7 +52,9 @@ public class EventConsumer {
     public EventConsumer(EngineState engineState, TradeEventProducer tradeEventProducer,
                          KafkaTemplate<String, String> kafkaTemplate) {
         this.engineState = engineState;
+        // 注入成交事件生产者
         this.tradeEventProducer = tradeEventProducer;
+        // 注入 Kafka 模板
         this.kafkaTemplate = kafkaTemplate;
     }
 
@@ -66,7 +68,9 @@ public class EventConsumer {
     @KafkaListener(topics = "sequenced-events")
     public void onEvent(String json, Acknowledgment ack) throws Exception {
         SequencedEvent event = objectMapper.readValue(json, SequencedEvent.class);
+        // 把事件交给引擎处理，返回处理结果
         TradingEngine.ProcessResult result = engineState.engine().processEvent(event);
+        // 缺号（GAP）不 ack 直接抛异常，等补齐再继续
         if (result.status() == TradingEngine.ProcessStatus.GAP) {
             throw new IllegalStateException("event gap at sequence " + event.sequenceId()
                     + ", last processed " + engineState.engine().getLastProcessedSequenceId());
@@ -84,6 +88,7 @@ public class EventConsumer {
                 .get(5, TimeUnit.SECONDS);
         // 重复事件（DUPLICATE）也确认偏移量，不阻塞后续事件
         ack.acknowledge();
+        // 打印处理结果日志，便于排查
         System.out.println("已处理事件 seq=" + event.sequenceId()
                 + " type=" + event.type()
                 + " status=" + result.status()

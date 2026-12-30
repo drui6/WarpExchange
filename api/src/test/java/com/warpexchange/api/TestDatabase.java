@@ -25,11 +25,14 @@ final class TestDatabase {
      */
     static JdbcTemplate newJdbcTemplate() {
         String dbName = "warp_test_" + UUID.randomUUID().toString().replace("-", "");
+        // 构造指向独立 H2 内存库的数据源
         DriverManagerDataSource dataSource = new DriverManagerDataSource(
                 "jdbc:h2:mem:" + dbName
                         + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
                 "sa", "");
+        // 包装成 JdbcTemplate 方便建表
         JdbcTemplate jdbcTemplate = new JdbcTemplate(dataSource);
+        // 建 users 表，邮箱唯一索引与生产一致
         jdbcTemplate.execute("""
                 CREATE TABLE users (
                     id BIGINT NOT NULL AUTO_INCREMENT,

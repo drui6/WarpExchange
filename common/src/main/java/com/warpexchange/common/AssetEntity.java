@@ -40,8 +40,11 @@ public class AssetEntity {
      */
     public AssetEntity(long userId, AssetType type) {
         this.userId = userId;
+        // 资产类型不能为 null，传空立即失败
         this.type = Objects.requireNonNull(type);
+        // 初始可用余额为零
         this.available = BigDecimal.ZERO;
+        // 初始冻结余额为零
         this.frozen = BigDecimal.ZERO;
     }
 

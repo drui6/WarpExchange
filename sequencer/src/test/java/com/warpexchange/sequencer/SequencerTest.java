@@ -41,11 +41,15 @@ class SequencerTest {
         Sequencer sequencer = new Sequencer();
         assertEquals(0, sequencer.getLastSequenceId());
 
+        // 充值事件
         SequencedEvent first = sequencer.sequenceDeposit(2, AssetType.USD, new BigDecimal("61000"));
+        // 下单事件
         SequencedEvent second = sequencer.sequenceCreateOrder(2, Direction.BUY,
                 new BigDecimal("60000"), new BigDecimal("1"));
+        // 撤单事件
         SequencedEvent third = sequencer.sequenceCancelOrder(2, 2);
 
+        // 断言序号从 1 开始递增
         assertEquals(1, first.sequenceId());
         assertEquals(0, first.previousId());
         assertEquals(EventType.DEPOSIT, first.type());
@@ -79,9 +83,12 @@ class SequencerTest {
     void restoreShouldContinueAfterGivenLastSequenceId() {
         Sequencer sequencer = new Sequencer(100);
 
+        // 断言当前最大序号为 100
         assertEquals(100, sequencer.getLastSequenceId());
+        // 再发一个号
         SequencedEvent event = sequencer.sequenceDeposit(3, AssetType.BTC, new BigDecimal("1"));
 
+        // 断言序号续到 101
         assertEquals(101, event.sequenceId());
         assertEquals(100, event.previousId());
         assertEquals(101, sequencer.getLastSequenceId());
@@ -91,20 +98,29 @@ class SequencerTest {
     @Test
     void concurrentSequencingShouldNeverDuplicateOrSkipSequenceIds() throws Exception {
         int threads = 8;
+        // 每个线程发 200 个号
         int perThread = 200;
+        // 总号数
         int total = threads * perThread;
+        // 定序器从 0 开始
         Sequencer sequencer = new Sequencer();
         // 记录所有发出去的序号，用于查重
         Set<Long> sequenceIds = ConcurrentHashMap.newKeySet();
         // 收集所有事件，用于校验 previousId 链条
         List<SequencedEvent> events = new ArrayList<>();
+        // 收集各线程拿到的序号
         Object lock = new Object();
+        // 固定大小线程池
         ExecutorService pool = Executors.newFixedThreadPool(threads);
+        // 统一发令让线程同时起跑
         CountDownLatch start = new CountDownLatch(1);
+        // 等待全部线程完成
         CountDownLatch done = new CountDownLatch(threads);
 
+        // 提交并发发号任务
         for (int t = 0; t < threads; t++) {
             final int threadNo = t;
+            // 线程任务：并发发号并记录
             pool.submit(() -> {
                 try {
                     start.await();
@@ -127,15 +143,21 @@ class SequencerTest {
                 }
             });
         }
+        // 同时放行所有线程
         start.countDown();
+        // 等待全部线程在超时内结束
         assertTrue(done.await(10, TimeUnit.SECONDS));
+        // 关闭线程池
         pool.shutdownNow();
 
         // 序号唯一且连续：1..total 一个不多一个不少
         assertEquals(total, sequenceIds.size());
         assertEquals(total, sequencer.getLastSequenceId());
+        // 排序后逐个校验
         TreeSet<Long> sorted = new TreeSet<>(sequenceIds);
+        // 期望从 1 开始连续递增
         long expected = 1;
+        // 遍历序号
         for (long id : sorted) {
             assertEquals(expected++, id);
         }

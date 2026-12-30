@@ -33,11 +33,17 @@ class EngineStateTest {
     @BeforeEach
     void setUp() {
         DriverManagerDataSource dataSource = new DriverManagerDataSource();
+        // 使用 H2 内存数据库驱动
         dataSource.setDriverClassName("org.h2.Driver");
+        // 固定库名，MySQL 兼容模式
         dataSource.setUrl("jdbc:h2:mem:engine_state_test;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        // H2 默认账号
         dataSource.setUsername("sa");
+        // H2 空密码
         dataSource.setPassword("");
+        // 构造 JdbcTemplate 操作内存库
         jdbcTemplate = new JdbcTemplate(dataSource);
+        // 建与 MySQL 同结构的 sequenced_events 事件表
         jdbcTemplate.execute("""
                 CREATE TABLE IF NOT EXISTS sequenced_events (
                     sequence_id BIGINT NOT NULL,

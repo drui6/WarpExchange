@@ -36,10 +36,14 @@ class SequencerApplicationTest {
     @Test
     void contextShouldExposeSequencerBeansAsSingletons() {
         Sequencer sequencer = context.getBean(Sequencer.class);
+        // 从容器取出事件存储
         EventStore eventStore = context.getBean(EventStore.class);
+        // 从容器取出事件生产者
         EventProducer eventProducer = context.getBean(EventProducer.class);
+        // 从容器取出定序控制器
         SequencerController controller = context.getBean(SequencerController.class);
 
+        // 四个 Bean 都非空
         assertNotNull(sequencer);
         assertNotNull(eventStore);
         assertNotNull(eventProducer);
@@ -56,6 +60,7 @@ class SequencerApplicationTest {
     @Test
     void applicationYmlShouldConfigureNameAndPort() {
         assertEquals("warp-sequencer", applicationName);
+        // 端口固定为 8085
         assertEquals(8085, serverPort);
     }
 }

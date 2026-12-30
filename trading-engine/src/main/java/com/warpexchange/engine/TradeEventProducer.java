@@ -62,6 +62,7 @@ public class TradeEventProducer {
                 // 恢复中断标志，不吞掉线程中断信号
                 Thread.currentThread().interrupt();
             }
+            // 包装成运行时异常抛出，不 ack 原事件等待重投
             throw new IllegalStateException("failed to publish trade " + trade, e);
         }
     }

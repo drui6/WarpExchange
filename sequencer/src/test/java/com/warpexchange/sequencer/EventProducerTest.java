@@ -45,15 +45,22 @@ class EventProducerTest {
     void sendShouldPublishJsonWithSequenceIdKey() throws Exception {
         KafkaTemplate<String, String> template = mockTemplate(
                 CompletableFuture.completedFuture(null));
+        // 用替身模板构造生产者
         EventProducer producer = new EventProducer(template);
+        // 构造一笔下单事件
         SequencedEvent event = SequencedEvent.createOrder(7, 6, 1234L, 2,
                 Direction.BUY, new BigDecimal("60000"), new BigDecimal("0.5"));
 
+        // 发送事件
         producer.send(event);
 
+        // 捕获发送时的 key
         ArgumentCaptor<String> key = ArgumentCaptor.forClass(String.class);
+        // 捕获发送时的 JSON 消息体
         ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+        // 断言发送到正确主题并捕获参数
         verify(template).send(eq(EventProducer.TOPIC), key.capture(), json.capture());
+        // 断言 key 为 sequenceId
         assertEquals("7", key.getValue());
         assertEquals(event, MAPPER.readValue(json.getValue(), SequencedEvent.class));
     }
@@ -62,14 +69,20 @@ class EventProducerTest {
     @Test
     void sendShouldFailWhenBrokerRejects() {
         CompletableFuture<Object> failed = new CompletableFuture<>();
+        // 让 future 以异常完成，模拟 broker 拒收
         failed.completeExceptionally(new RuntimeException("broker down"));
+        // 用该 future 构造模板替身
         KafkaTemplate<String, String> template = mockTemplate(failed);
+        // 用替身模板构造生产者
         EventProducer producer = new EventProducer(template);
+        // 构造一笔充值事件
         SequencedEvent event = SequencedEvent.deposit(1, 0, 1000L, 2,
                 AssetType.USD, new BigDecimal("100"));
 
+        // 断言发送抛 IllegalStateException
         IllegalStateException e = assertThrows(IllegalStateException.class,
                 () -> producer.send(event));
+        // 断言异常信息带上事件序号
         assertTrue(e.getMessage().contains("1"));
         assertInstanceOf(ExecutionException.class, e.getCause());
     }
@@ -78,11 +91,15 @@ class EventProducerTest {
     @Test
     void sendShouldFailOnTimeout() {
         KafkaTemplate<String, String> template = mockTemplate(new CompletableFuture<>());
+        // 用替身模板构造生产者
         EventProducer producer = new EventProducer(template);
+        // 构造一笔撤单事件
         SequencedEvent event = SequencedEvent.cancelOrder(3, 2, 1000L, 2, 1);
 
+        // 断言发送抛 IllegalStateException
         IllegalStateException e = assertThrows(IllegalStateException.class,
                 () -> producer.send(event));
+        // 断言根因是超时
         assertInstanceOf(TimeoutException.class, e.getCause());
     }
 
@@ -90,12 +107,17 @@ class EventProducerTest {
     @Test
     void sendShouldRestoreInterruptFlagOnInterruption() {
         KafkaTemplate<String, String> template = mockTemplate(new CompletableFuture<>());
+        // 用替身模板构造生产者
         EventProducer producer = new EventProducer(template);
+        // 构造一笔撤单事件
         SequencedEvent event = SequencedEvent.cancelOrder(4, 3, 1000L, 2, 1);
+        // 先给当前线程打上中断标记
         Thread.currentThread().interrupt();
+        // 发送应抛异常，同时恢复中断标志
         try {
             IllegalStateException e = assertThrows(IllegalStateException.class,
                     () -> producer.send(event));
+            // 断言根因是中断异常
             assertInstanceOf(InterruptedException.class, e.getCause());
             assertTrue(Thread.currentThread().isInterrupted());
         } finally {
@@ -108,8 +130,10 @@ class EventProducerTest {
     @SuppressWarnings("unchecked")
     private static KafkaTemplate<String, String> mockTemplate(CompletableFuture<?> future) {
         KafkaTemplate<String, String> template = mock(KafkaTemplate.class);
+        // 模板 send 返回指定的 future
         when(template.send(anyString(), anyString(), anyString()))
                 .thenReturn((CompletableFuture) future);
+        // 返回模板替身
         return template;
     }
 }

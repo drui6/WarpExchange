@@ -61,9 +61,11 @@ public class AssetService {
      */
     public Map<AssetType, AssetEntity> getAssets(long userId) {
         Map<AssetType, AssetEntity> result = new EnumMap<>(AssetType.class);
+        // 每种资产都取一份，缺的自动开户
         for (AssetType type : AssetType.values()) {
             result.put(type, getAsset(userId, type));
         }
+        // 返回拷贝后的资产 Map，外部修改不影响账本
         return result;
     }
 
@@ -79,10 +81,13 @@ public class AssetService {
      */
     public synchronized boolean tryTransfer(TransferType type, AssetType assetType,
                                             long fromUserId, long toUserId, BigDecimal amount) {
+        // 转账金额不能为负
         if (amount.signum() <= 0) {
             throw new IllegalArgumentException("amount must be positive");
         }
+        // 获取源用户资产
         AssetEntity from = getAsset(fromUserId, assetType);
+        // 获取目标用户资产
         AssetEntity to = getAsset(toUserId, assetType);
 
         // 先算出从哪一栏扣、扣完剩多少
@@ -94,6 +99,7 @@ public class AssetService {
         // 因为用户充值就是从负债账户转出，它本来就记负数。
         boolean liabilityPays = fromUserId == LIABILITY_USER_ID
                 && type != TransferType.FROZEN_TO_AVAILABLE;
+        // 余额不足直接失败，什么都不改
         if (!liabilityPays && fromBalance.compareTo(amount) < 0) {
             return false;
         }
@@ -101,18 +107,23 @@ public class AssetService {
         // 扣出钱方
         switch (type) {
             case AVAILABLE_TO_AVAILABLE, AVAILABLE_TO_FROZEN ->
+                    // 扣减出钱方可用余额
                     from.setAvailable(from.getAvailable().subtract(amount));
             case FROZEN_TO_AVAILABLE ->
+                    // 扣减出钱方冻结余额
                     from.setFrozen(from.getFrozen().subtract(amount));
         }
         // 加收钱方。注意冻结时 from 和 to 是同一份资产，
         // 上面扣完可用，这里再加冻结，顺序不能反。
         switch (type) {
             case AVAILABLE_TO_AVAILABLE, FROZEN_TO_AVAILABLE ->
+                    // 增加收钱方可用余额
                     to.setAvailable(to.getAvailable().add(amount));
             case AVAILABLE_TO_FROZEN ->
+                    // 增加收钱方冻结余额
                     to.setFrozen(to.getFrozen().add(amount));
         }
+        // 转账成功
         return true;
     }
 
@@ -145,16 +156,20 @@ public class AssetService {
     public boolean checkTotalZero() {
         for (AssetType type : AssetType.values()) {
             BigDecimal total = BigDecimal.ZERO;
+            // 遍历所有用户账户汇总该资产
             for (EnumMap<AssetType, AssetEntity> userAssets : assets.values()) {
                 AssetEntity asset = userAssets.get(type);
+                // 没开过户的资产不计入
                 if (asset != null) {
                     total = total.add(asset.total());
                 }
             }
+            // 总和不为零说明账错了
             if (total.signum() != 0) {
                 return false;
             }
         }
+        // 全部资产总和为零，对账通过
         return true;
     }
 }

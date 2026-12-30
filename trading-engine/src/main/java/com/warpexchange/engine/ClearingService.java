@@ -43,7 +43,9 @@ public class ClearingService {
     public ClearingService(AssetService assetService, OrderService orderService,
                            MatchingEngine matchingEngine) {
         this.assetService = assetService;
+        // 注入订单系统
         this.orderService = orderService;
+        // 注入撮合引擎
         this.matchingEngine = matchingEngine;
     }
 
@@ -54,7 +56,9 @@ public class ClearingService {
                 ? result.takerOrder() : result.makerOrder();
         OrderEntity sellOrder = result.takerOrder().getDirection() == Direction.SELL
                 ? result.takerOrder() : result.makerOrder();
+        // 成交价取撮合结果里的 maker 价
         BigDecimal price = result.price();
+        // 成交量取本次撮合数量
         BigDecimal quantity = result.quantity();
 
         // 1. 买家付钱：冻结 USD 转卖家可用
@@ -64,6 +68,7 @@ public class ClearingService {
 
         // 2. 差额退回：买家按自己出价冻结的，成交价更低就退差价部分
         BigDecimal refund = buyOrder.getPrice().subtract(price).multiply(quantity);
+        // 有差价才退回，避免无意义的零金额转账
         if (refund.signum() > 0) {
             mustSucceed(assetService.unfreeze(
                     buyOrder.getUserId(), AssetType.USD, refund), "refund USD");
@@ -82,6 +87,7 @@ public class ClearingService {
                 && orderService.getOrder(buyOrder.getOrderId()) != null) {
             orderService.removeOrder(buyOrder);
         }
+        // 卖家完全成交且仍在活动名单才移除，避免重复移除
         if (sellOrder.getStatus() == OrderStatus.FULLY_FILLED
                 && orderService.getOrder(sellOrder.getOrderId()) != null) {
             orderService.removeOrder(sellOrder);
@@ -95,6 +101,7 @@ public class ClearingService {
      */
     public OrderEntity cancelOrder(long orderId) {
         OrderEntity order = orderService.getOrder(orderId);
+        // 订单不存在或已完全成交，返回 null
         if (order == null) {
             return null;
         }
@@ -108,10 +115,14 @@ public class ClearingService {
             case SELL -> assetService.unfreeze(order.getUserId(), AssetType.BTC,
                     order.getUnfilledQuantity());
         };
+        // 解冻必须成功，失败说明账本不一致
         mustSucceed(unfrozen, "unfreeze on cancel");
 
+        // 订单标记为已撤销
         order.cancel();
+        // 从活动名单移除，全量档案里仍保留
         orderService.removeOrder(order);
+        // 返回被撤销的订单
         return order;
     }
 

@@ -32,6 +32,7 @@ public class TradeConsumer {
     public TradeConsumer(QuotationService quotationService,
                          SnapshotPublisher snapshotPublisher) {
         this.quotationService = quotationService;
+        // 注入快照发布器
         this.snapshotPublisher = snapshotPublisher;
     }
 
@@ -43,10 +44,12 @@ public class TradeConsumer {
      */
     @KafkaListener(topics = "trade-events")
     public void onTrade(String json) throws Exception {
+        // 把消息体反序列化成成交事件
         TradeEvent trade = objectMapper.readValue(json, TradeEvent.class);
         // onTick 只接收 Tick 对象，时间取事件时间保证重放一致
         quotationService.onTick(new QuotationService.Tick(
                 trade.price(), trade.quantity(), trade.createdAt()));
+        // 聚合完立即刷新并推送新快照
         snapshotPublisher.publish();
     }
 }

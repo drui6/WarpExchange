@@ -80,8 +80,11 @@ public class ApiController {
                          EngineClient engineClient,
                          StringRedisTemplate redisTemplate) {
         this.userService = userService;
+        // 注入定序客户端：写请求统一转交定序进程发号落库
         this.sequencerClient = sequencerClient;
+        // 注入引擎查询客户端：资产、订单、盘口向引擎进程读取
         this.engineClient = engineClient;
+        // 注入 Redis 模板：读取 quotation 写入的行情快照
         this.redisTemplate = redisTemplate;
     }
 
@@ -127,6 +130,7 @@ public class ApiController {
         /** 反序列化入口：不管引擎给的字符串金额带多少尾零，都归一化后再持有。 */
         public AssetView {
             available = num(available);
+            // 冻结余额同样归一化，去掉数据库读回的尾零
             frozen = num(frozen);
         }
 
@@ -155,7 +159,9 @@ public class ApiController {
         /** 反序列化入口：金额与数量统一去尾零，避免 DECIMAL(36,18) 的 18 位零透传到页面。 */
         public OrderView {
             price = num(price);
+            // 下单总量归一化，避免尾零透传到页面
             quantity = num(quantity);
+            // 未成交数量归一化，避免尾零透传到页面
             unfilledQuantity = num(unfilledQuantity);
         }
 
@@ -188,6 +194,7 @@ public class ApiController {
     @PostMapping("/register")
     public Map<String, Object> register(@RequestBody AuthRequest request) {
         UserService.User user = userService.register(request.email(), request.password());
+        // 只返回对外可见的用户 ID 与邮箱，不暴露密码哈希
         return Map.of("userId", user.id(), "email", user.email());
     }
 

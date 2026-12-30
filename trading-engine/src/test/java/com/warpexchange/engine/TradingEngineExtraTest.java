@@ -76,8 +76,10 @@ class TradingEngineExtraTest {
      */
     private static TradingEngine fundedEngine() {
         TradingEngine engine = new TradingEngine();
+        // 买家充 61000 美元
         assertTrue(engine.deposit(BUYER, AssetType.USD, new BigDecimal("61000")));
         assertTrue(engine.deposit(SELLER, AssetType.BTC, new BigDecimal("1")));
+        // 返回已充值的引擎
         return engine;
     }
 
@@ -86,6 +88,7 @@ class TradingEngineExtraTest {
     void depositShouldIncreaseAvailableAndKeepLedgerBalanced() {
         TradingEngine engine = new TradingEngine();
 
+        // 买家充 1000 美元
         assertTrue(engine.deposit(BUYER, AssetType.USD, new BigDecimal("1000")));
         assertTrue(engine.deposit(SELLER, AssetType.BTC, new BigDecimal("2")));
 
@@ -103,11 +106,14 @@ class TradingEngineExtraTest {
     @Test
     void createOrderWithInsufficientBalanceShouldFailAndRegisterNothing() {
         TradingEngine engine = new TradingEngine();
+        // 买家只充 100 美元
         engine.deposit(BUYER, AssetType.USD, new BigDecimal("100"));
 
+        // 下单买 1 BTC @ 60000，需冻结 60000 美元，余额不足
         CreateOrderResult result = engine.createOrder(1, 100, BUYER, Direction.BUY,
                 new BigDecimal("60000"), new BigDecimal("1"), 1000L);
 
+        // 下单失败：无订单、无成交、不改资产
         assertFalse(result.success());
         assertNull(result.order());
         assertTrue(result.matches().isEmpty());
@@ -123,9 +129,11 @@ class TradingEngineExtraTest {
     void restingBuyOrderShouldFreezeUsdAndQueueInBuyBook() {
         TradingEngine engine = fundedEngine();
 
+        // 买家挂 1 BTC @ 60000 的买单
         CreateOrderResult result = engine.createOrder(1, 100, BUYER, Direction.BUY,
                 new BigDecimal("60000"), new BigDecimal("1"), 1000L);
 
+        // 挂单成功：冻结 60000 美元，订单进买盘
         assertTrue(result.success());
         assertTrue(result.matches().isEmpty());
         assertEquals(OrderStatus.OPEN, result.order().getStatus());
@@ -143,9 +151,11 @@ class TradingEngineExtraTest {
     void restingSellOrderShouldFreezeBtcAndQueueInSellBook() {
         TradingEngine engine = fundedEngine();
 
+        // 卖家挂 1 BTC @ 60000 的卖单
         CreateOrderResult result = engine.createOrder(1, 100, SELLER, Direction.SELL,
                 new BigDecimal("60000"), new BigDecimal("1"), 1000L);
 
+        // 挂单成功：冻结 1 BTC，订单进卖盘
         assertTrue(result.success());
         assertTrue(result.matches().isEmpty());
         assertAmount("0", available(engine, SELLER, AssetType.BTC));
@@ -167,6 +177,7 @@ class TradingEngineExtraTest {
         CreateOrderResult result = engine.createOrder(2, 101, SELLER, Direction.SELL,
                 new BigDecimal("59000"), new BigDecimal("1"), 2000L);
 
+        // 卖单吃单成功，按买家挂单价 60000 成交
         assertEquals(1, result.matches().size());
         assertAmount("60000", result.matches().get(0).price());
         // 买家充了 61000，冻 60000 按 60000 成交，剩 1000 可用
@@ -183,18 +194,23 @@ class TradingEngineExtraTest {
     @Test
     void buyTakerEatingMultipleMakersShouldSettleEveryMatch() {
         TradingEngine engine = new TradingEngine();
+        // 买家充 200000 美元
         engine.deposit(BUYER, AssetType.USD, new BigDecimal("200000"));
+        // 卖家 4 充 1 个 BTC
         engine.deposit(4L, AssetType.BTC, new BigDecimal("1"));
+        // 卖家 3 充 1 个 BTC
         engine.deposit(SELLER, AssetType.BTC, new BigDecimal("1"));
         // 两个卖家分别挂 60000 和 61000，各 1 BTC
         engine.createOrder(1, 100, 4L, Direction.SELL,
                 new BigDecimal("60000"), new BigDecimal("1"), 1000L);
+        // 卖家 3 挂 1 BTC @ 61000
         engine.createOrder(2, 101, SELLER, Direction.SELL,
                 new BigDecimal("61000"), new BigDecimal("1"), 1100L);
         // 买家出 61000 买 2 BTC，先吃 60000 那笔再吃 61000 那笔
         CreateOrderResult result = engine.createOrder(3, 102, BUYER, Direction.BUY,
                 new BigDecimal("61000"), new BigDecimal("2"), 2000L);
 
+        // 一笔买单吃掉两个卖单，产生两笔成交
         assertEquals(2, result.matches().size());
         assertAmount("60000", result.matches().get(0).price());
         assertAmount("61000", result.matches().get(1).price());
@@ -215,7 +231,9 @@ class TradingEngineExtraTest {
     @Test
     void partialFillShouldKeepRemainderInBookAndCancelShouldRefundIt() {
         TradingEngine engine = new TradingEngine();
+        // 卖家充 2 个 BTC
         engine.deposit(SELLER, AssetType.BTC, new BigDecimal("2"));
+        // 买家充 120000 美元
         engine.deposit(BUYER, AssetType.USD, new BigDecimal("120000"));
         // 卖家挂 2 BTC @ 60000
         engine.createOrder(1, 100, SELLER, Direction.SELL,
@@ -224,8 +242,11 @@ class TradingEngineExtraTest {
         engine.createOrder(2, 101, BUYER, Direction.BUY,
                 new BigDecimal("60000"), new BigDecimal("1"), 2000L);
 
+        // 卖家卖单部分成交，剩余 1 BTC 继续挂簿
         assertEquals(1, engine.getOrders(SELLER).size());
+        // 取剩余挂单核对状态与未成交量
         OrderEntity remaining = engine.getOrders(SELLER).get(0);
+        // 状态为 PARTIALLY_FILLED
         assertEquals(OrderStatus.PARTIALLY_FILLED, remaining.getStatus());
         assertAmount("1", remaining.getUnfilledQuantity());
         assertEquals(1, engine.getSellBook().size());
@@ -234,6 +255,7 @@ class TradingEngineExtraTest {
 
         // 卖家撤掉剩余 1 BTC，冻结的 1 BTC 退回可用
         OrderEntity cancelled = engine.cancelOrder(SELLER, 100);
+        // 撤单成功，剩余冻结的 1 BTC 退回可用
         assertEquals(OrderStatus.CANCELLED, cancelled.getStatus());
         assertAmount("1", available(engine, SELLER, AssetType.BTC));
         assertAmount("0", frozen(engine, SELLER, AssetType.BTC));
@@ -246,11 +268,14 @@ class TradingEngineExtraTest {
     @Test
     void cancelBuyOrderShouldRefundFrozenUsd() {
         TradingEngine engine = fundedEngine();
+        // 买家挂 1 BTC @ 60000 的买单
         engine.createOrder(1, 100, BUYER, Direction.BUY,
                 new BigDecimal("60000"), new BigDecimal("1"), 1000L);
 
+        // 买家撤销自己的买单
         OrderEntity cancelled = engine.cancelOrder(BUYER, 100);
 
+        // 订单状态变为 CANCELLED，冻结的 60000 美元退回
         assertEquals(OrderStatus.CANCELLED, cancelled.getStatus());
         assertAmount("61000", available(engine, BUYER, AssetType.USD));
         assertAmount("0", frozen(engine, BUYER, AssetType.USD));
@@ -263,6 +288,7 @@ class TradingEngineExtraTest {
     @Test
     void cancelOrderOfAnotherUserShouldBeRejected() {
         TradingEngine engine = fundedEngine();
+        // 买家挂 1 BTC @ 60000 的买单
         engine.createOrder(1, 100, BUYER, Direction.BUY,
                 new BigDecimal("60000"), new BigDecimal("1"), 1000L);
 
@@ -279,10 +305,13 @@ class TradingEngineExtraTest {
     void cancelMissingOrAlreadyFilledOrderShouldReturnNull() {
         TradingEngine engine = fundedEngine();
 
+        // 撤不存在的订单返回 null
         assertNull(engine.cancelOrder(BUYER, 999));
 
+        // 卖家挂 1 BTC @ 60000，买家随即全额吃掉
         engine.createOrder(1, 100, SELLER, Direction.SELL,
                 new BigDecimal("60000"), new BigDecimal("1"), 1000L);
+        // 买家出 60000 买 1 BTC 全额成交
         engine.createOrder(2, 101, BUYER, Direction.BUY,
                 new BigDecimal("60000"), new BigDecimal("1"), 2000L);
         // 已完全成交的订单不在活动名单里，撤单返回 null
@@ -298,13 +327,16 @@ class TradingEngineExtraTest {
         TradingEngine first = fundedEngine();
         TradingEngine second = fundedEngine();
 
+        // 两个引擎执行完全相同的两笔下单
         for (TradingEngine engine : List.of(first, second)) {
             engine.createOrder(1, 100, SELLER, Direction.SELL,
                     new BigDecimal("60000"), new BigDecimal("1"), 1000L);
+            // 买家出 61000 吃单，按 60000 成交
             engine.createOrder(2, 101, BUYER, Direction.BUY,
                     new BigDecimal("61000"), new BigDecimal("1"), 2000L);
         }
 
+        // 两个引擎账本与盘口完全一致
         assertAmount("1000", available(first, BUYER, AssetType.USD));
         assertAmount("1000", available(second, BUYER, AssetType.USD));
         assertAmount("60000", available(first, SELLER, AssetType.USD));

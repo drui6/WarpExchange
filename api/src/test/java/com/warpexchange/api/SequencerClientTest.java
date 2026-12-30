@@ -39,7 +39,9 @@ class SequencerClientTest {
     @BeforeEach
     void setUp() {
         RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8085");
+        // 把模拟服务器绑定到 RestClient 构建器
         server = MockRestServiceServer.bindTo(builder).build();
+        // 用同一构建器创建被测客户端
         sequencerClient = new SequencerClient(builder.build());
     }
 
@@ -53,10 +55,13 @@ class SequencerClientTest {
                 .andRespond(withSuccess(
                         "{\"accepted\":true,\"sequenceId\":39}", MediaType.APPLICATION_JSON));
 
+        // 调用充值接口
         Map<String, Object> result = sequencerClient.deposit(
                 2L, AssetType.USD, new BigDecimal("10000"));
 
+        // 校验请求已按预期发出
         server.verify();
+        // 断言受理标记为 true
         assertEquals(Boolean.TRUE, result.get("accepted"));
         assertEquals(39, ((Number) result.get("sequenceId")).longValue());
     }
@@ -73,10 +78,13 @@ class SequencerClientTest {
                         "{\"accepted\":true,\"sequenceId\":40,\"orderId\":40}",
                         MediaType.APPLICATION_JSON));
 
+        // 调用下单接口
         Map<String, Object> result = sequencerClient.createOrder(
                 2L, Direction.BUY, new BigDecimal("59000"), new BigDecimal("1"));
 
+        // 校验请求已按预期发出
         server.verify();
+        // 断言受理标记为 true
         assertEquals(Boolean.TRUE, result.get("accepted"));
         assertEquals(40, ((Number) result.get("sequenceId")).longValue());
         assertEquals(40, ((Number) result.get("orderId")).longValue());
@@ -92,9 +100,12 @@ class SequencerClientTest {
                         "{\"accepted\":true,\"sequenceId\":41,\"orderId\":42}",
                         MediaType.APPLICATION_JSON));
 
+        // 调用撤单接口
         Map<String, Object> result = sequencerClient.cancel(2L, 42L);
 
+        // 校验请求已按预期发出
         server.verify();
+        // 断言受理标记为 true
         assertEquals(Boolean.TRUE, result.get("accepted"));
         assertEquals(41, ((Number) result.get("sequenceId")).longValue());
         assertEquals(42, ((Number) result.get("orderId")).longValue());

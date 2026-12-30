@@ -92,6 +92,7 @@ public class EngineQueryController {
     @GetMapping("/status")
     public Map<String, Object> status() {
         TradingEngine engine = engineState.engine();
+        // 返回最后处理序号与对账结果
         return Map.of(
                 "lastProcessedSequenceId", engine.getLastProcessedSequenceId(),
                 "totalZero", engine.checkTotalZero());
@@ -143,6 +144,7 @@ public class EngineQueryController {
     @GetMapping("/orderbook")
     public Map<String, List<OrderView>> orderBook() {
         TradingEngine engine = engineState.engine();
+        // 买盘卖盘都转成视图返回
         return Map.of(
                 "buyOrders", engine.getBuyBook().stream().map(OrderView::of).toList(),
                 "sellOrders", engine.getSellBook().stream().map(OrderView::of).toList());

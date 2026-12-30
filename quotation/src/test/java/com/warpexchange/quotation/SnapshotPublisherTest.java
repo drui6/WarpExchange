@@ -43,13 +43,17 @@ class SnapshotPublisherTest {
     @Test
     void publishShouldWriteSnapshotToRedisAndNotifyChannel() throws Exception {
         QuotationService quotationService = new QuotationService();
+        // 先喂一笔带 18 位尾零的成交
         quotationService.onTick(new QuotationService.Tick(
                 new BigDecimal("60000.000000000000000000"),
                 new BigDecimal("1.000000000000000000"),
                 1_700_000_040_000L));
 
+        // 构造指向引擎的 RestClient 构建器
         RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:8082");
+        // 绑定模拟服务器，不连真实引擎
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        // 模拟盘口接口返回一笔买单
         server.expect(requestTo("http://localhost:8082/internal/orderbook"))
                 .andRespond(withSuccess("""
                         {"buyOrders":[{"orderId":2,"userId":2,"direction":"BUY","price":"50000",

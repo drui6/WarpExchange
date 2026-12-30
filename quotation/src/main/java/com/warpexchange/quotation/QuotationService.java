@@ -60,15 +60,22 @@ public class QuotationService {
      * @param tick 成交 Tick
      */
     public synchronized void onTick(Tick tick) {
+        // 最新成交价取这笔成交价
         lastPrice = tick.price();
+        // 新成交插入队头，保证新的在前
         recentTicks.addFirst(new Tick(tick.price(), tick.quantity(), tick.createdAt()));
+        // 超过 50 笔就淘汰最旧的
         while (recentTicks.size() > 50) {
             recentTicks.removeLast();
         }
+        // 一笔 Tick 同时喂给四种周期
         for (KLineInterval interval : KLineInterval.values()) {
             long bucket = interval.bucketStart(tick.createdAt());
+            // 取该周期的 K 线表
             TreeMap<Long, KLine> kLines = kLinesByInterval.get(interval);
+            // 查当前时间桶是否已有 K 线
             KLine kLine = kLines.get(bucket);
+            // 新桶：用这笔成交建一根新 K 线
             if (kLine == null) {
                 kLines.put(bucket, new KLine(bucket, tick.price(), tick.quantity()));
             } else {
@@ -86,7 +93,9 @@ public class QuotationService {
      */
     public synchronized List<KLine> getKLines(KLineInterval interval, int limit) {
         List<KLine> all = List.copyOf(kLinesByInterval.get(interval).values());
+        // 从末尾截取最近 limit 根
         int from = Math.max(0, all.size() - limit);
+        // 返回从旧到新的切片
         return all.subList(from, all.size());
     }
 
