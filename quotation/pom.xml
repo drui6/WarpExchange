@@ -1,59 +1,94 @@
 ﻿<?xml version="1.0" encoding="UTF-8"?>
+<!-- 行情服务 POM：独立进程监听 8083，消费成交/已处理事件，聚合 K 线与最近成交并写 Redis 快照 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
-xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
-<modelVersion>4.0.0</modelVersion>
-<parent>
-<groupId>com.warpexchange</groupId>
-<artifactId>warp-exchange</artifactId>
-<version>1.0-SNAPSHOT</version>
-<relativePath>../pom.xml</relativePath>
-</parent>
-<artifactId>warp-quotation</artifactId>
-<name>warp-quotation</name>
-<dependencies>
-<!-- 公共事件模型：TradeEvent 成交事件格式 -->
-<dependency>
-<groupId>com.warpexchange</groupId>
-<artifactId>warp-common</artifactId>
-<version>${project.version}</version>
-</dependency>
-<!-- Spring Boot Web：独立进程启动与 RestClient 调用引擎查询口 -->
-<dependency>
-<groupId>org.springframework.boot</groupId>
-<artifactId>spring-boot-starter-web</artifactId>
-</dependency>
-<!-- Kafka 消费者：从头重放 trade-events 重建 K 线 -->
-<dependency>
-<groupId>org.springframework.kafka</groupId>
-<artifactId>spring-kafka</artifactId>
-</dependency>
-<!-- Redis：行情快照存储与发布订阅通知 -->
-<dependency>
-<groupId>org.springframework.boot</groupId>
-<artifactId>spring-boot-starter-data-redis</artifactId>
-</dependency>
-<!-- Jackson：成交事件 JSON 反序列化与快照序列化 -->
-<dependency>
-<groupId>com.fasterxml.jackson.core</groupId>
-<artifactId>jackson-databind</artifactId>
-</dependency>
-<dependency>
-<groupId>org.springframework.boot</groupId>
-<artifactId>spring-boot-starter-test</artifactId>
-<scope>test</scope>
-</dependency>
-</dependencies>
-<build>
-<plugins>
-<plugin>
-<groupId>org.springframework.boot</groupId>
-<artifactId>spring-boot-maven-plugin</artifactId>
-<configuration>
-<!-- 保留普通 jar 供 api 依赖，可执行包单独带 exec 后缀 -->
-<classifier>exec</classifier>
-</configuration>
-</plugin>
-</plugins>
-</build>
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <!-- POM 模型版本，Maven 固定为 4.0.0 -->
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- 继承根聚合 POM：复用 Spring Boot 依赖管理与公共属性 -->
+    <parent>
+        <!-- 父 POM 所属组织 -->
+        <groupId>com.warpexchange</groupId>
+        <!-- 父 POM 构件名（根聚合工程） -->
+        <artifactId>warp-exchange</artifactId>
+        <!-- 父 POM 版本 -->
+        <version>1.0-SNAPSHOT</version>
+        <!-- 父 POM 相对路径：上一级目录的 pom.xml -->
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+
+    <!-- 本模块构件名 -->
+    <artifactId>warp-quotation</artifactId>
+    <!-- 本模块显示名称 -->
+    <name>warp-quotation</name>
+
+    <!-- 依赖列表 -->
+    <dependencies>
+        <!-- 公共事件模型：TradeEvent 成交事件格式 -->
+        <dependency>
+            <!-- 所属组织 -->
+            <groupId>com.warpexchange</groupId>
+            <!-- 构件名：公共模块 -->
+            <artifactId>warp-common</artifactId>
+            <!-- 版本与当前工程一致 -->
+            <version>${project.version}</version>
+        </dependency>
+        <!-- Spring Boot Web：独立进程启动与 RestClient 调用引擎查询口 -->
+        <dependency>
+            <!-- 所属组织 -->
+            <groupId>org.springframework.boot</groupId>
+            <!-- 构件名：Web starter（内嵌 Tomcat） -->
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+        <!-- Kafka 消费者：从头重放 trade-events 重建 K 线 -->
+        <dependency>
+            <!-- 所属组织 -->
+            <groupId>org.springframework.kafka</groupId>
+            <!-- 构件名：Spring Kafka -->
+            <artifactId>spring-kafka</artifactId>
+        </dependency>
+        <!-- Redis：行情快照存储与发布订阅通知 -->
+        <dependency>
+            <!-- 所属组织 -->
+            <groupId>org.springframework.boot</groupId>
+            <!-- 构件名：Redis starter -->
+            <artifactId>spring-boot-starter-data-redis</artifactId>
+        </dependency>
+        <!-- Jackson：成交事件 JSON 反序列化与快照序列化 -->
+        <dependency>
+            <!-- 所属组织 -->
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <!-- 构件名：Jackson 数据绑定 -->
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <!-- 测试依赖：JUnit 与 Mockito -->
+        <dependency>
+            <!-- 所属组织 -->
+            <groupId>org.springframework.boot</groupId>
+            <!-- 构件名：Spring Boot 测试 starter -->
+            <artifactId>spring-boot-starter-test</artifactId>
+            <!-- 作用域为 test：仅测试期可见 -->
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <!-- 构建配置 -->
+    <build>
+        <!-- 构建插件列表 -->
+        <plugins>
+            <!-- Spring Boot 打包插件：生成可执行 fat jar 并支持 spring-boot:run -->
+            <plugin>
+                <!-- 插件所属组织 -->
+                <groupId>org.springframework.boot</groupId>
+                <!-- 插件构件名 -->
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <!-- 插件配置 -->
+                <configuration>
+                    <!-- 保留普通 jar 供 api 依赖，可执行包单独带 exec 后缀 -->
+                    <classifier>exec</classifier>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
 </project>

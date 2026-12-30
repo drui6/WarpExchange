@@ -1,34 +1,57 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- 项目根 POM（聚合工程）：只负责继承 Spring Boot 父 POM、声明公共属性与子模块清单，本身不产出构件 -->
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <!-- POM 模型版本，Maven 固定为 4.0.0 -->
     <modelVersion>4.0.0</modelVersion>
 
+    <!-- 继承 Spring Boot 官方父 POM：统一依赖版本管理与插件默认配置 -->
     <parent>
+        <!-- 父 POM 所属组织 -->
         <groupId>org.springframework.boot</groupId>
+        <!-- 父 POM 构件名 -->
         <artifactId>spring-boot-starter-parent</artifactId>
+        <!-- Spring Boot 版本，决定全部 starter 与插件的默认版本 -->
         <version>3.5.16</version>
+        <!-- 留空表示从本地/远程仓库解析父 POM，而不是按相对路径查找 -->
         <relativePath/>
     </parent>
 
+    <!-- 本项目所属组织标识 -->
     <groupId>com.warpexchange</groupId>
+    <!-- 本项目构件名（聚合工程） -->
     <artifactId>warp-exchange</artifactId>
+    <!-- 项目版本，子模块通过 ${project.version} 引用 -->
     <version>1.0-SNAPSHOT</version>
+    <!-- 打包方式为 pom：聚合工程只做构建编排，不生成 jar -->
     <packaging>pom</packaging>
+    <!-- 项目显示名称 -->
     <name>warp-exchange</name>
 
+    <!-- 公共属性：所有子模块自动继承 -->
     <properties>
+        <!-- Java 编译版本，同时被 Spring Boot 父 POM 用作 maven.compiler.release -->
         <java.version>25</java.version>
+        <!-- 源码与资源文件统一使用 UTF-8 编码 -->
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
+    <!-- 聚合的子模块清单，Maven 按此顺序构建（被依赖的模块需排在前面） -->
     <modules>
+        <!-- 公共模型模块：事件、枚举、资产与订单类型等共享定义 -->
         <module>common</module>
+        <!-- 定序服务：8085，写请求发号、落库并同步发送 Kafka -->
         <module>sequencer</module>
+        <!-- 撮合引擎：8082，消费定序事件、撮合并发布成交/已处理事件 -->
         <module>trading-engine</module>
+        <!-- 对外 API：8081，登录、资产、下单、撤单与订单查询 -->
         <module>api</module>
+        <!-- 行情服务：8083，聚合 K 线、维护最近成交并写 Redis 快照 -->
         <module>quotation</module>
+        <!-- 推送服务：8084，WebSocket 广播行情快照 -->
         <module>push</module>
+        <!-- 旧版内置页面：8080，前端已拆分到独立项目 WarpExchangeUi -->
         <module>ui</module>
     </modules>
 </project>
